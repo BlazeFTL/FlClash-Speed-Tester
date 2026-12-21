@@ -1,0 +1,230 @@
+package app.ftl.speedtest
+
+import android.app.Application
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+
+class SpeedModel(app: Application) : AndroidViewModel(app) {
+    private val core = Core(app)
+    private val prefs = app.getSharedPreferences("settings", 0)
+    private val saved = File(app.filesDir, "import.txt")
+    private var job: Job? = null
+    val nodes = mutableStateListOf<Node>()
+    var busy by mutableStateOf(false)
+        private set
+    var status by mutableStateOf("Import a YAML or TXT file")
+        private set
+    var progress by mutableFloatStateOf(0f)
+        private set
+    var current by mutableIntStateOf(-1)
+        private set
+    var url by mutableStateOf(prefs.getString("url", "https://speed.cloudflare.com/__down?bytes=90000000")!!)
+        private set
+    var seconds by mutableIntStateOf(prefs.getInt("seconds", 10))
+        private set
+
+    init { if (saved.exists()) load(saved.readText()) }
+
+    private fun task(block: suspend CoroutineScope.() -> Unit) {
+        job = viewModelScope.launch {
+            busy = true
+            progress = 0f
+            try {
+                block()
+            } catch (e: CancellationException) {
+                status = "Stopped"
+                throw e
+            } catch (e: Exception) {
+                status = e.message ?: "Failed"
+            } finally {
+                busy = false
+                current = -1
+            }
+        }
+    }
+
+    fun pick(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+        }.onSuccess(::load).onFailure { status = "Cannot read file" }
+    }
+
+    private fun load(text: String) = task {
+        status = "Loading"
+        nodes.clear()
+        nodes.addAll(core.start(text))
+        saved.writeText(text)
+        status = "${nodes.size} proxies"
+    }
+
+    fun check() = task {
+        var done = 0
+        val gate = Semaphore(32)
+        nodes.indices.forEach { nodes[it] = nodes[it].copy(delay = null, speed = null) }
+        coroutineScope {
+            nodes.indices.forEach { i ->
+                launch {
+                    gate.withPermit {
+                        val delay = core.ping(nodes[i])
+                        nodes[i] = nodes[i].copy(delay = delay)
+                        progress = ++done / nodes.size.toFloat()
+                        status = "Checked $done of ${nodes.size}"
+                    }
+                }
+            }
+        }
+        status = "${nodes.count { (it.delay ?: 0) > 0 }} of ${nodes.size} alive"
+    }
+
+    fun speedTest() = task {
+        val alive = nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }
+        alive.forEach { nodes[it] = nodes[it].copy(speed = null) }
+        alive.forEachIndexed { done, i ->
+            current = i
+            progress = done / alive.size.toFloat()
+            status = "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
+            val speed = core.speed(nodes[i], url, seconds) { nodes[i] = nodes[i].copy(speed = it) }
+            nodes[i] = nodes[i].copy(speed = speed)
+        }
+        status = "Speed test finished"
+    }
+
+    fun stop() { job?.cancel() }
+
+    fun save(newUrl: String, newSeconds: Int) {
+        url = newUrl.trim()
+        seconds = newSeconds.coerceIn(3, 60)
+        prefs.edit().putString("url", url).putInt("seconds", seconds).apply()
+    }
+
+    override fun onCleared() = core.stop()
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val colors = when {
+                Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            MaterialTheme(colors) { App(viewModel()) }
+        }
+    }
+}
+
+private val order = compareByDescending<Node> { it.speed ?: -2f }.thenBy { n -> n.delay?.takeIf { it > 0 } ?: Int.MAX_VALUE }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun App(model: SpeedModel) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::pick) }
+    var settings by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    SideEffect { view.keepScreenOn = model.busy }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("FlClash Speed") }, actions = {
+                IconButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !model.busy) { Icon(Icons.Default.Add, "Import file") }
+                IconButton(onClick = { settings = true }, enabled = !model.busy) { Icon(Icons.Default.Settings, "Settings") }
+            })
+        },
+        bottomBar = {
+            Surface(tonalElevation = 3.dp) {
+                Column(Modifier.navigationBarsPadding().padding(16.dp)) {
+                    Text(model.status, style = MaterialTheme.typography.bodyMedium, maxLines = 5)
+                    if (model.busy) LinearProgressIndicator(progress = { model.progress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (model.busy) {
+                            Button(onClick = model::stop, modifier = Modifier.fillMaxWidth()) { Text("Stop") }
+                        } else {
+                            FilledTonalButton(onClick = model::check, modifier = Modifier.weight(1f), enabled = model.nodes.isNotEmpty()) { Text("Check alive") }
+                            Button(onClick = model::speedTest, modifier = Modifier.weight(1f), enabled = model.nodes.any { (it.delay ?: 0) > 0 }) { Text("Speed test") }
+                        }
+                    }
+                }
+            }
+        }
+    ) { pad ->
+        val list = if (model.busy) model.nodes.toList() else model.nodes.sortedWith(order)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(pad),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(list) { i, n ->
+                val colors = if (i == model.current) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors()
+                Card(colors = colors, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                            Text(n.type, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            n.speed?.let {
+                                Text(if (it < 0) "Failed" else "%.1f Mbps".format(it), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                            n.delay?.let {
+                                val color = when {
+                                    it <= 0 -> MaterialTheme.colorScheme.error
+                                    it < 600 -> Color(0xFF2E9E5B)
+                                    else -> Color(0xFFC9861A)
+                                }
+                                Text(if (it > 0) "$it ms" else "Timeout", style = MaterialTheme.typography.labelLarge, color = color)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (settings) {
+        var url by remember { mutableStateOf(model.url) }
+        var seconds by remember { mutableStateOf(model.seconds.toString()) }
+        AlertDialog(
+            onDismissRequest = { settings = false },
+            confirmButton = { TextButton(onClick = { model.save(url, seconds.toIntOrNull() ?: 10); settings = false }) { Text("Save") } },
+            title = { Text("Speed test") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(url, { url = it }, label = { Text("Download URL") }, maxLines = 3)
+                    OutlinedTextField(seconds, { seconds = it.filter(Char::isDigit) }, label = { Text("Seconds per proxy") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                }
+            }
+        )
+    }
+}
