@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val appVersion = rootProject.file("version.txt").readText().trim()
+val shrink = findProperty("shrink") != "false"
+
 android {
     namespace = "app.ftl.speedtest"
     compileSdk = 35
@@ -10,8 +13,8 @@ android {
         applicationId = "app.ftl.speedtest"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersion.split(".").fold(0) { code, part -> code * 10 + part.toInt() }
+        versionName = appVersion
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -23,9 +26,23 @@ android {
             keyPassword = "android"
         }
     }
-    buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("shared") } }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("shared")
+            isMinifyEnabled = shrink
+            isShrinkResources = shrink
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
     buildFeatures { compose = true }
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/*.so" } }
+    packaging {
+        jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/*.so" }
+        resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.version", "**/*.kotlin_builtins", "DebugProbesKt.bin", "kotlin-tooling-metadata.json") }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
