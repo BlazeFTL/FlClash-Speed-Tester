@@ -25,6 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
@@ -73,6 +76,12 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         private set
     var hideTimeout by mutableStateOf(prefs.getBoolean("hideTimeout", false))
         private set
+    var scripts by mutableStateOf(readScripts(prefs.getString("scripts", "")!!))
+        private set
+    private var used = emptyList<Script>()
+    private var source: String? = null
+    private var base = ""
+    private var applied: String? = null
 
     init { if (saved.exists()) load(saved.readText()) }
 
@@ -110,13 +119,32 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
     private fun load(text: String) = task {
         status = "Loading"
         nodes.clear()
-        nodes.addAll(core.start(text))
+        source = text
+        applied = null
+        used = scripts.filter { it.on }
+        base = if (used.isEmpty()) text else download(text)
+        nodes.addAll(refresh().orEmpty())
         saved.writeText(text)
         status = "${nodes.size} proxies"
     }
 
+    private suspend fun refresh(): List<Node>? {
+        val config = runScripts(getApplication<Application>(), source!!, base, used)
+        if (config == applied) return null
+        applied = null
+        val list = core.start(config)
+        applied = config
+        return list
+    }
+
+    fun updateScripts(list: List<Script>) {
+        scripts = list
+        prefs.edit().putString("scripts", writeScripts(list)).apply()
+    }
+
     fun check() = task {
         requireNoVpn()
+        refresh()
         progress = 0f
         var done = 0
         val gate = Semaphore(32)
@@ -148,6 +176,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
             progress = done / alive.size.toFloat()
             status = if (only != null) "Testing ${nodes[i].name}" else "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
             nodes[i] = nodes[i].copy(progress = 0f)
+            refresh()
             val result = core.speed(nodes[i], links, seconds, connections) { speed, part ->
                 nodes[i] = nodes[i].copy(speed = speed, progress = part)
                 progress = (done + part) / alive.size
@@ -168,6 +197,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         seconds = newSeconds.coerceIn(3, 60)
         connections = newConnections.coerceIn(1, 32)
         prefs.edit().putString("urls", urls).putInt("seconds", seconds).putInt("connections", connections).putBoolean("hideTimeout", hideTimeout).apply()
+        if (scripts.filter { it.on } != used) source?.let(::load)
     }
 
     override fun onCleared() = core.stop()
@@ -336,6 +366,28 @@ private fun SettingsScreen(model: SpeedModel, close: () -> Unit) {
     var connections by rememberSaveable { mutableStateOf(model.connections.toString()) }
     var seconds by rememberSaveable { mutableStateOf(model.seconds.toString()) }
     var hide by rememberSaveable { mutableStateOf(model.hideTimeout) }
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    val scroll = rememberScrollState()
+
+    val index = editing
+    if (index != null) {
+        val script = model.scripts.getOrNull(index)
+        ScriptEditor(
+            script,
+            save = { name, code ->
+                val item = Script(name.ifEmpty { "Script ${index + 1}" }, code, script?.on ?: true)
+                model.updateScripts(if (script == null) model.scripts + item else model.scripts.mapIndexed { i, s -> if (i == index) item else s })
+                editing = null
+            },
+            delete = {
+                model.updateScripts(model.scripts.filterIndexed { i, _ -> i != index })
+                editing = null
+            },
+            close = { editing = null }
+        )
+        return
+    }
+
     val done = {
         model.save(urls, seconds.toIntOrNull() ?: 10, connections.toIntOrNull() ?: 8, hide)
         close()
@@ -349,7 +401,7 @@ private fun SettingsScreen(model: SpeedModel, close: () -> Unit) {
         }
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding().verticalScroll(scroll).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -362,6 +414,52 @@ private fun SettingsScreen(model: SpeedModel, close: () -> Unit) {
             OutlinedTextField(urls, { urls = it }, Modifier.fillMaxWidth(), label = { Text("Test file links, one per line") })
             OutlinedTextField(connections, { connections = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), label = { Text("Connections") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             OutlinedTextField(seconds, { seconds = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), label = { Text("Seconds per proxy") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Scripts", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { editing = model.scripts.size }) { Text("Add script") }
+            }
+            model.scripts.forEachIndexed { i, script ->
+                Card(onClick = { editing = i }, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(script.name, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                        Switch(checked = script.on, onCheckedChange = { on ->
+                            model.updateScripts(model.scripts.mapIndexed { j, s -> if (j == i) s.copy(on = on) else s })
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ScriptEditor(script: Script?, save: (String, String) -> Unit, delete: () -> Unit, close: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(script?.name.orEmpty()) }
+    var code by rememberSaveable { mutableStateOf(script?.code.orEmpty()) }
+    val done = { if (code.isBlank()) close() else save(name.trim(), code) }
+    BackHandler(onBack = done)
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(if (script == null) "Add script" else "Edit script") }, navigationIcon = {
+                IconButton(onClick = done) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            }, actions = {
+                if (script != null) IconButton(onClick = delete) { Icon(Icons.Default.Delete, "Delete") }
+                IconButton(onClick = done) { Icon(Icons.Default.Check, "Save") }
+            })
+        }
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Script name") }, singleLine = true)
+            OutlinedTextField(
+                code, { code = it }, Modifier.fillMaxWidth().weight(1f),
+                label = { Text("Script") },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false)
+            )
         }
     }
 }
