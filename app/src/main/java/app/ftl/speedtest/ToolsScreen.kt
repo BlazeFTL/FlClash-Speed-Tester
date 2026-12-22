@@ -1,5 +1,6 @@
 package app.ftl.speedtest
 
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -210,12 +211,13 @@ fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
     var link by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { model.fileScript(it) } }
     var held by remember { mutableIntStateOf(-1) }
+    var at by remember { mutableStateOf(Offset.Zero) }
     var removing by remember { mutableIntStateOf(-1) }
     BackHandler(onBack = back)
     Page("Scripts", back, actions = {
         Box {
             CircleButton(Ico.addCircle, "Add script") { adding = true }
-            Menu(adding, { adding = false }) {
+            Menu(adding, { adding = false }, DpOffset((-4).dp, (-52).dp)) {
                 Item("Start from scratch", Ico.script) { adding = false; edit(model.scripts.size) }
                 Item("Import from URL", Ico.link) { adding = false; link = true }
                 Item("Import from file", Ico.file) { adding = false; picker.launch(arrayOf("*/*")) }
@@ -228,7 +230,7 @@ fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
                 if (i > 0) Line()
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
                 Box {
-                Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { held = i }) { edit(i) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().pressAt { at = it }.combinedClickable(onLongClick = { held = i }) { edit(i) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(script.name, style = MaterialTheme.typography.bodyLarge)
                         Text(if (script.url.isEmpty()) "Local" else "Remote", style = MaterialTheme.typography.bodySmall, color = muted)
@@ -238,11 +240,9 @@ fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
                         model.updateScripts(model.scripts.mapIndexed { j, s -> if (j == i) s.copy(on = on) else s })
                     })
                 }
-                Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)) {
-                    Menu(held == i, { held = -1 }) {
-                        Item("Edit", Ico.script) { held = -1; edit(i) }
+                HeldMenu(held == i, at, { held = -1 }) {
+                        Item("Edit", Ico.edit) { held = -1; edit(i) }
                         Item("Delete", Ico.trash, danger = true) { held = -1; removing = i }
-                    }
                 }
                 }
             }

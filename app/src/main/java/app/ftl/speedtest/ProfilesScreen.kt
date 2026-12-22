@@ -1,5 +1,7 @@
 package app.ftl.speedtest
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,7 +59,7 @@ fun ProfilesScreen(model: SpeedModel, state: LazyListState) {
             }
             Box {
                 CircleButton(Ico.addCircle, "Add") { adding = true }
-                Menu(adding, { adding = false }) {
+                Menu(adding, { adding = false }, DpOffset((-4).dp, (-52).dp)) {
                     Item("File", Ico.file) { adding = false; picker.launch(arrayOf("*/*")) }
                     Item("Link", Ico.link) { adding = false; link = true }
                 }
@@ -80,10 +82,11 @@ fun ProfilesScreen(model: SpeedModel, state: LazyListState) {
 @Composable
 private fun ProfileCard(model: SpeedModel, p: Profile) {
     var menu by remember { mutableStateOf(false) }
+    var at by remember { mutableStateOf(Offset.Zero) }
     var dialog by remember { mutableIntStateOf(0) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Box {
-        Tile(Modifier.clip(Round).combinedClickable(onLongClick = { menu = true }) { model.select(p.id) }) {
+        Tile(Modifier.clip(Round).pressAt { at = it }.combinedClickable(onLongClick = { menu = true }) { model.select(p.id) }) {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -95,12 +98,10 @@ private fun ProfileCard(model: SpeedModel, p: Profile) {
                 }
             }
         }
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)) {
-        Menu(menu, { menu = false }) {
-            Item("Rename", Ico.script) { menu = false; dialog = 1 }
+        HeldMenu(menu, at, { menu = false }) {
+            Item("Rename", Ico.edit) { menu = false; dialog = 1 }
             if (p.url.isNotEmpty()) Item("Update", Ico.sync) { menu = false; model.sync(p.id) }
             Item("Delete", Ico.trash, danger = true) { menu = false; dialog = 2 }
-        }
         }
     }
     if (dialog == 1) InputDialog("Rename", "Name", { dialog = 0 }, p.name) { model.rename(p.id, it); dialog = 0 }

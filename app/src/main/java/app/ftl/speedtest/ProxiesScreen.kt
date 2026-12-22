@@ -1,5 +1,7 @@
 package app.ftl.speedtest
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -117,9 +119,12 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
         }
         Tile(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), Arrangement.Center, Alignment.CenterVertically) {
                     Icon(Ico.globe, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(model.status, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, color = muted, maxLines = 5)
+                    Text(
+                        model.status, Modifier.weight(1f, fill = false).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge,
+                        color = muted, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis
+                    )
                 }
                 if (model.busy) Progress(model.progress, model.look.bar)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

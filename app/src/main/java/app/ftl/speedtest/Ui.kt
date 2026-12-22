@@ -1,5 +1,11 @@
 package app.ftl.speedtest
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -95,6 +101,7 @@ private fun line(d: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultH
     .build()
 
 object Ico {
+    val edit = line("M4 20l1-5L16 4a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3L9 19zM14 6l4 4")
     val swap = line("M4 8h15M15 4l4 4l-4 4M20 16H5M9 12l-4 4l4 4")
     val trash = line("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")
     val script = line("M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M17 4l3 3l-8 8H9v-3z")
@@ -113,8 +120,8 @@ object Ico {
     val globe = icon("M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM18.92 8h-2.95c-.32-1.25-.78-2.45-1.38-3.56 1.84.63 3.37 1.91 4.33 3.56zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2s.06 1.34.14 2H4.26zM5.08 16h2.95c.32 1.25.78 2.45 1.38 3.56-1.84-.63-3.37-1.9-4.33-3.56zM8.03 8H5.08c.96-1.66 2.49-2.93 4.33-3.56C8.81 5.55 8.35 6.75 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66c-.09-.66-.16-1.32-.16-2s.07-1.35.16-2h4.68c.09.65.16 1.32.16 2s-.07 1.34-.16 2zM14.59 19.56c.6-1.11 1.06-2.31 1.38-3.56h2.95c-.96 1.65-2.49 2.93-4.33 3.56zM16.36 14c.08-.66.14-1.32.14-2s-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z")
     val tools = icon("M10 16v-1H3v4c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-4h-7v1h-4zM20 7h-4V5l-2-2h-4L8 5v2H4c-1.1 0-2 .9-2 2v3c0 1.1.9 2 2 2h6v-2h4v2h6c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM14 7h-4V5h4v2z")
     val sort = line("M4 6h16M4 12h11M4 18h6")
-    val file = line("M6 3h8l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2M14 3v5h5M12 18v-6M9 14.5l3-3l3 3")
-    val link = line("M7 18a5 5 0 0 1-.5-10a6 6 0 0 1 11.3 1.5A4.3 4.3 0 0 1 17 18M12 11v9M9 17l3 3l3-3")
+    val file = line("M8 3h6l5 5v10a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3M14 3v3a2 2 0 0 0 2 2h3M12 17v-6M9.5 13.5L12 11l2.5 2.5")
+    val link = line("M7 19a4.5 4.5 0 0 1-1-8.9a6 6 0 0 1 11.8-.6A4.8 4.8 0 0 1 17 19zM12 10v6M9.5 13.5L12 16l2.5-2.5")
     val palette = line("M20 4l-9 9M14 4l6 0l0 6M9 13c-3 0-3 3-3 4s-1 3-3 3c3 1 9 1 9-4")
     val dropper = icon("M20.71 5.63l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-3.12 3.12-1.93-1.91-1.41 1.41 1.42 1.42L3 16.25V21h4.75l8.92-8.92 1.42 1.42 1.41-1.41-1.92-1.92 3.12-3.12c.4-.4.4-1.03.01-1.42zM6.92 19L5 17.08l8.06-8.06 1.92 1.92L6.92 19z")
     val undo = line("M9 6L4 11l5 5M4 11h11a5 5 0 0 1 0 10h-2")
@@ -196,17 +203,30 @@ fun Choices(items: List<String>, selected: Int, lead: (@Composable (Int) -> Unit
 }
 
 @Composable
-fun Menu(open: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    MaterialTheme(shapes = MaterialTheme.shapes.copy(extraSmall = Round)) {
-        DropdownMenu(open, close, content = content)
-    }
+fun Menu(open: Boolean, close: () -> Unit, offset: DpOffset = DpOffset.Zero, content: @Composable ColumnScope.() -> Unit) =
+    DropdownMenu(
+        open, close, Modifier.widthIn(min = 164.dp), offset,
+        shape = Round, containerColor = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 8.dp, content = content
+    )
 
 @Composable
-fun Item(label: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) =
+fun Item(label: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+    val tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     DropdownMenuItem(
-        { Text(label) }, onClick, leadingIcon = { Icon(icon, null) }, enabled = enabled,
-        colors = if (danger) MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error) else MenuDefaults.itemColors()
+        { Text(label, style = MaterialTheme.typography.bodyLarge) }, onClick, Modifier.height(44.dp),
+        leadingIcon = { Icon(icon, null, Modifier.size(20.dp)) }, enabled = enabled,
+        colors = MenuDefaults.itemColors(textColor = tint, leadingIconColor = tint),
+        contentPadding = PaddingValues(horizontal = 20.dp)
     )
+}
+
+fun Modifier.pressAt(set: (Offset) -> Unit) = pointerInput(Unit) {
+    awaitEachGesture { set(awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position) }
+}
+
+@Composable
+fun HeldMenu(open: Boolean, at: Offset, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+    Box(Modifier.offset { IntOffset(at.x.toInt(), at.y.toInt()) }) { Menu(open, close, content = content) }
 
 @Composable
 fun InputDialog(title: String, label: String, close: () -> Unit, initial: String = "", confirm: (String) -> Unit) {
