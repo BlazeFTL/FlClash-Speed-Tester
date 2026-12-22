@@ -1,5 +1,12 @@
 package app.ftl.speedtest
 
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -168,27 +175,57 @@ fun ThemeScreen(model: SpeedModel, back: () -> Unit) {
 }
 
 @Composable
+private fun Links(value: TextFieldValue, change: (TextFieldValue) -> Unit) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val measurer = rememberTextMeasurer()
+    val scheme = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface)
+    val number = style.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.7f))
+    BasicTextField(
+        value, change,
+        Modifier.fillMaxWidth().eraseKeys({ value }, change).padding(16.dp).drawBehind {
+            val result = layout ?: return@drawBehind
+            val text = result.layoutInput.text.text
+            var offset = 0
+            var line = 1
+            while (true) {
+                val label = measurer.measure("$line", number)
+                drawText(label, topLeft = Offset(20.dp.toPx() - label.size.width, result.getLineTop(result.getLineForOffset(offset))))
+                val end = text.indexOf('\n', offset)
+                if (end < 0) break
+                offset = end + 1
+                line++
+            }
+        }.padding(start = 30.dp),
+        textStyle = style,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+        onTextLayout = { layout = it },
+        cursorBrush = SolidColor(scheme.primary),
+        decorationBox = { inner ->
+            if (value.text.isEmpty()) Text("One link per line", style = number)
+            inner()
+        }
+    )
+}
+
+@Composable
 fun TestScreen(model: SpeedModel, back: () -> Unit) {
-    var urls by rememberSaveable { mutableStateOf(model.urls) }
+    var urls by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(model.urls)) }
     var connections by rememberSaveable { mutableIntStateOf(model.connections) }
     var seconds by rememberSaveable { mutableIntStateOf(model.seconds) }
     var hide by rememberSaveable { mutableStateOf(model.hideTimeout) }
     val done = {
-        model.save(urls, seconds, connections, hide)
+        model.save(urls.text, seconds, connections, hide)
         back()
     }
     BackHandler(onBack = done)
     Page("Speed test", done) {
-        Header("Test file links", icon = Ico.link)
-        Text("One direct download link per line.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Tile {
-            val clear = Color.Transparent
-            TextField(
-                urls, { urls = it }, Modifier.fillMaxWidth().padding(4.dp), placeholder = { Text("One link per line") },
-                textStyle = MaterialTheme.typography.bodyMedium,
-                colors = TextFieldDefaults.colors(focusedContainerColor = clear, unfocusedContainerColor = clear, focusedIndicatorColor = clear, unfocusedIndicatorColor = clear)
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Header("Test file links", Modifier.weight(1f), Ico.link)
+            CircleButton(Icons.Default.Refresh, "Reset links", urls.text != DEFAULT_URLS) { urls = TextFieldValue(DEFAULT_URLS) }
         }
+        Text("One direct download link per line.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Tile { Links(urls) { urls = it } }
         Value("Connections", Ico.layers, connections, 1..32) { connections = it }
         Value("Seconds per proxy", Ico.timer, seconds, 3..60) { seconds = it }
         Spacer(Modifier.height(8.dp))

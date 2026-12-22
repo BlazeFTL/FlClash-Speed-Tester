@@ -1,5 +1,8 @@
 package app.ftl.speedtest
 
+import androidx.compose.ui.draw.rotate
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +75,8 @@ private fun rate(bytes: Float) = if (bytes >= 1048576f) "%.2f MB/s".format(bytes
 @Composable
 fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
     var picked by remember { mutableStateOf<Int?>(null) }
+    var link by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var choosing by remember { mutableStateOf(false) }
     var past by remember { mutableStateOf(false) }
     var cleaning by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
@@ -203,7 +208,27 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = if (node.error != null) MaterialTheme.colorScheme.error else muted)
                 }
                 if (model.busy) Progress(node.progress ?: -1f, model.look.bar)
-                Button(onClick = { if (model.busy) model.stop() else model.speedTest(index) }, modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        link, { link = it }, Modifier.fillMaxWidth().eraseKeys({ link }) { link = it }, enabled = !model.busy,
+                        label = { Text("Test link (empty = Auto)") }, singleLine = true, shape = RoundedCornerShape(18.dp),
+                        trailingIcon = {
+                            IconButton({ choosing = true }, enabled = !model.busy) { Icon(Ico.chevron, "Choose link", Modifier.rotate(90f)) }
+                        }
+                    )
+                    Box(Modifier.align(Alignment.BottomEnd)) {
+                        Menu(choosing, { choosing = false }) {
+                            val links = model.urls.lines().map { it.trim() }.filter { it.startsWith("http") }
+                            (listOf("") + links).forEach { url ->
+                                DropdownMenuItem(
+                                    { Text(url.ifEmpty { "Auto" }, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                    { link = TextFieldValue(url); choosing = false }
+                                )
+                            }
+                        }
+                    }
+                }
+                Button(onClick = { if (model.busy) model.stop() else model.speedTest(index, link.text.trim()) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (model.busy) "Stop" else "Test speed")
                 }
                 Text(model.status, style = MaterialTheme.typography.bodySmall)

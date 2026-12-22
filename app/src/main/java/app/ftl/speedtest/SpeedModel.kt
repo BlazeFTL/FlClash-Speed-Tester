@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
 
-private val DEFAULT_URLS = listOf(
+val DEFAULT_URLS = listOf(
     "https://speed.cloudflare.com/__down?bytes=90000000",
     "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb",
     "http://cachefly.cachefly.net/100mb.test"
@@ -178,7 +178,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         val list = refresh().orEmpty()
         loaded = selected
         data = results.read(loaded)
-        nodes.addAll(list.map(::restore))
+        nodes.addAll(list.map { restore(it) })
         status = "${nodes.size} proxies"
     }
 
@@ -299,14 +299,14 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         status = "${nodes.count { (it.delay ?: 0) > 0 }} of ${nodes.size} alive"
     }
 
-    fun speedTest(only: Int? = null) = task {
+    fun speedTest(only: Int? = null, link: String = "") = task {
         requireNoVpn()
         val mine = core.ip(true) ?: "unknown"
         val alive = if (only != null) listOf(only) else nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }.sortedBy { nodes[it].delay }
         val id = loaded
         val started = System.currentTimeMillis()
         val marks = mutableMapOf<String, Mark>()
-        val links = urls.lines().map { it.trim() }.filter { it.startsWith("http") }
+        val links = link.ifBlank { urls }.lines().map { it.trim() }.filter { it.startsWith("http") }
         alive.forEachIndexed { done, i ->
             current = i
             progress = done / alive.size.toFloat()

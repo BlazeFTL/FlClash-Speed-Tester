@@ -248,7 +248,7 @@ fun EditorScreen(model: SpeedModel, index: Int, close: () -> Unit) {
                         value = value,
                         onValueChange = { edit(it) },
                         modifier = (if (wrap) Modifier.fillMaxWidth() else Modifier.horizontalScroll(horizontal).widthIn(min = wide))
-                            .heightIn(min = full).padding(end = 12.dp).drawBehind {
+                            .heightIn(min = full).padding(end = 12.dp).eraseKeys({ value }, ::edit).drawBehind {
                             val result = layout ?: return@drawBehind
                             val source = result.layoutInput.text.text
                             val step = measurer.measure("  ", style).size.width.toFloat()
@@ -287,11 +287,13 @@ fun EditorScreen(model: SpeedModel, index: Int, close: () -> Unit) {
 
 @Composable
 private fun Field(value: String, change: (String) -> Unit, hint: String, icon: ImageVector, modifier: Modifier, trailing: @Composable RowScope.() -> Unit) {
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val update = { new: TextFieldValue -> field = new; change(new.text) }
     Surface(modifier.height(44.dp), CircleShape, MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(18.dp))
             BasicTextField(
-                value, change, Modifier.weight(1f).padding(start = 10.dp), singleLine = true,
+                field.copy(text = value), update, Modifier.weight(1f).padding(start = 10.dp).eraseKeys({ field.copy(text = value) }, update), singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox = { inner ->

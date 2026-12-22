@@ -1,5 +1,8 @@
 package app.ftl.speedtest
 
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -222,6 +225,26 @@ fun Item(label: String, icon: ImageVector, enabled: Boolean = true, danger: Bool
     )
 }
 
+private fun TextFieldValue.erase(forward: Boolean): TextFieldValue {
+    var from = selection.min
+    var to = selection.max
+    if (from == to) {
+        if (forward) {
+            if (to < text.length) to += Character.charCount(text.codePointAt(to))
+        } else if (from > 0) from -= Character.charCount(text.codePointBefore(from))
+    }
+    return TextFieldValue(text.removeRange(from, to), TextRange(from))
+}
+
+fun Modifier.eraseKeys(value: () -> TextFieldValue, change: (TextFieldValue) -> Unit) = onPreviewKeyEvent {
+    val delete = it.key == Key.Backspace || it.key == Key.Delete
+    if (!delete || it.isCtrlPressed || (!it.isShiftPressed && value().selection.collapsed)) false
+    else {
+        if (it.type == KeyEventType.KeyDown) change(value().erase(it.key == Key.Delete))
+        true
+    }
+}
+
 fun Modifier.pressAt(set: (Offset) -> Unit) = pointerInput(Unit) {
     awaitEachGesture { set(awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position) }
 }
@@ -232,12 +255,12 @@ fun HeldMenu(open: Boolean, at: Offset, close: () -> Unit, content: @Composable 
 
 @Composable
 fun InputDialog(title: String, label: String, close: () -> Unit, initial: String = "", confirm: (String) -> Unit) {
-    var value by rememberSaveable { mutableStateOf(initial) }
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial)) }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title) },
-        text = { OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true) },
-        confirmButton = { TextButton({ confirm(value.trim()) }, enabled = value.isNotBlank()) { Text("OK") } },
+        text = { OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().eraseKeys({ value }) { value = it }, label = { Text(label) }, singleLine = true) },
+        confirmButton = { TextButton({ confirm(value.text.trim()) }, enabled = value.text.isNotBlank()) { Text("OK") } },
         dismissButton = { TextButton(close) { Text("Cancel") } }
     )
 }
