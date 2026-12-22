@@ -67,31 +67,83 @@ jobs:
           fi
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
-      - name: Fetch mihomo core
+      - name: Fetch mihomo cores
         env:
           UPX_CORE: ${{ inputs.upx }}
+          RELEASE: ${{ inputs.release }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
-          dir=app/src/main/jniLibs/arm64-v8a
-          mkdir -p $dir
-          curl -fsSL https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO/mihomo-android-arm64-v8-$MIHOMO.gz | gunzip > $dir/libmihomo.so
+          set -eo pipefail
+          abis=arm64-v8a
+          [ "$RELEASE" = true ] && abis=arm64-v8a,armeabi-v7a,x86_64,x86
+          echo "ABIS=$abis" >> "$GITHUB_ENV"
+          assets=$(gh release view "$MIHOMO" -R MetaCubeX/mihomo --json assets -q '.assets[].name')
           if [ "$UPX_CORE" = true ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq upx-ucl
-            upx -9 --lzma $dir/libmihomo.so || echo "::warning::UPX refused the core. Built without it."
           fi
+          for abi in ${abis//,/ }; do
+            case $abi in
+              arm64-v8a) archs="arm64-v8 arm64" ;;
+              armeabi-v7a) archs="armv7" ;;
+              x86_64) archs="amd64-compatible amd64-v1 amd64" ;;
+              x86) archs="386" ;;
+            esac
+            file=
+            for arch in $archs; do
+              name="mihomo-android-$arch-$MIHOMO.gz"
+              if grep -qxF "$name" <<< "$assets"; then file=$name; break; fi
+            done
+            if [ -z "$file" ]; then
+              echo "::error::No mihomo asset for $abi"
+              exit 1
+            fi
+            dir=app/src/main/jniLibs/$abi
+            mkdir -p $dir
+            gh release download "$MIHOMO" -R MetaCubeX/mihomo -p "$file" -O - | gunzip > $dir/libmihomo.so
+            if [ "$UPX_CORE" = true ]; then
+              upx -9 --lzma $dir/libmihomo.so || echo "::warning::UPX refused the $abi core. Built without it."
+            fi
+          done
 
       - name: Build
         env:
           SHRINK: ${{ github.event_name != 'workflow_dispatch' || inputs.shrink }}
         run: |
-          gradle assembleRelease -Pshrink=$SHRINK
+          gradle assembleRelease -Pshrink=$SHRINK -Pabis=$ABIS
           mkdir out
-          cp app/build/outputs/apk/release/*.apk "out/FlClashSpeed-v$VERSION.apk"
-          echo "APK size: $(du -h out/*.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          for apk in app/build/outputs/apk/release/*.apk; do
+            abi=$(basename "$apk" -release.apk)
+            cp "$apk" "out/FlClashSpeed-v$VERSION-${abi#app-}.apk"
+          done
+          (cd out && du -h *.apk) | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
-          path: out/FlClashSpeed-v${{ env.VERSION }}.apk
+          path: out/FlClashSpeed-v${{ env.VERSION }}-arm64-v8a.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.release }}
+        with:
+          path: out/FlClashSpeed-v${{ env.VERSION }}-armeabi-v7a.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.release }}
+        with:
+          path: out/FlClashSpeed-v${{ env.VERSION }}-x86_64.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.release }}
+        with:
+          path: out/FlClashSpeed-v${{ env.VERSION }}-x86.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.release }}
+        with:
+          path: out/FlClashSpeed-v${{ env.VERSION }}-universal.apk
           archive: false
 
       - name: Changelog

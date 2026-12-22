@@ -28,7 +28,7 @@
 
 ## Quick start
 
-1. Install the APK from [Releases](../../releases/latest).
+1. Install the APK from [Releases](../../releases/latest). Most phones need `arm64-v8a`. Use `universal` if unsure.
 2. Add a profile in **Profiles**.
 3. Turn your VPN off.
 4. Open **Proxies**, tap **Test ping**, then **Speed test**.
@@ -44,7 +44,9 @@ Open **Actions → Build APK → Run workflow**.
 | Reduce APK size | R8 and resource shrinking (on by default) |
 | UPX-compress core | Smaller `libmihomo.so`. Experimental |
 
-The APK is uploaded directly, not zipped.
+Test builds are `arm64-v8a` only. Releases include `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` and `universal`.
+
+APKs are uploaded directly, not zipped.
 
 **Signing:** every build uses `app/signing.p12`, so updates install over each other. No secrets needed.
 

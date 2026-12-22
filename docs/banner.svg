@@ -6,7 +6,7 @@
 <text x="270" y="214" font-size="27" fill="#66697A">Real ping and download speed for every proxy</text>
 <g font-size="21" font-weight="600" fill="#007AFF">
 <rect x="268" y="244" width="150" height="42" rx="21" fill="#DCE9FB"/><text x="343" y="272" text-anchor="middle">Android 8+</text>
-<rect x="432" y="244" width="120" height="42" rx="21" fill="#DCE9FB"/><text x="492" y="272" text-anchor="middle">arm64</text>
+<rect x="432" y="244" width="120" height="42" rx="21" fill="#DCE9FB"/><text x="492" y="272" text-anchor="middle">all ABIs</text>
 <rect x="566" y="244" width="200" height="42" rx="21" fill="#DCE9FB"/><text x="666" y="272" text-anchor="middle">mihomo core</text>
 </g>
 </svg>

@@ -5,6 +5,7 @@ plugins {
 }
 val appVersion = rootProject.file("version.txt").readText().trim()
 val shrink = findProperty("shrink") != "false"
+val abis = (findProperty("abis") as String? ?: "arm64-v8a").split(",")
 
 android {
     namespace = "app.ftl.speedtest"
@@ -15,7 +16,14 @@ android {
         targetSdk = 35
         versionCode = appVersion.split(".").fold(0) { code, part -> code * 10 + part.toInt() }
         versionName = appVersion
-        ndk { abiFilters += "arm64-v8a" }
+    }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include(*abis.toTypedArray())
+            isUniversalApk = abis.size > 1
+        }
     }
     signingConfigs {
         create("shared") {
