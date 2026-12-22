@@ -175,6 +175,25 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         return list
     }
 
+    fun linkScript(url: String) = viewModelScope.launch {
+        toast("Downloading")
+        runCatching { fetch(url) }
+            .onSuccess { addScript(url.substringAfterLast('/').substringBefore('?').ifBlank { "Remote script" }, it, url) }
+            .onFailure { toast("Download failed") }
+    }
+
+    fun fileScript(uri: android.net.Uri) = viewModelScope.launch {
+        val app = getApplication<android.app.Application>()
+        runCatching {
+            val name = app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Script"
+            name to app.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+        }.onSuccess { addScript(it.first, it.second, "") }.onFailure { toast("Import failed") }
+    }
+
+    private fun addScript(name: String, code: String, url: String) =
+        updateScripts(scripts + Script(name.removeSuffix(".js"), code, true, url, System.currentTimeMillis()))
+
     fun updateScripts(list: List<Script>) {
         scripts = list
         prefs.edit().putString("scripts", writeScripts(list)).apply()
@@ -249,13 +268,13 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
 
     private fun readLook() = Look(
         prefs.getInt("mode", 0), prefs.getBoolean("black", false), prefs.getInt("color", BLUE),
-        prefs.getBoolean("floating", true), prefs.getBoolean("slide", true), prefs.getFloat("scale", 0f), prefs.getFloat("speed", 1f)
+        prefs.getBoolean("floating", true), prefs.getBoolean("slide", true), prefs.getFloat("scale", 0f), prefs.getFloat("speed", 1f), prefs.getInt("bar", 0)
     )
 
     fun updateLook(new: Look) {
         look = new
         prefs.edit().putInt("mode", new.mode).putBoolean("black", new.black).putInt("color", new.color)
-            .putBoolean("floating", new.floating).putBoolean("slide", new.slide).putFloat("scale", new.scale).putFloat("speed", new.speed).apply()
+            .putBoolean("floating", new.floating).putBoolean("slide", new.slide).putFloat("scale", new.scale).putFloat("speed", new.speed).putInt("bar", new.bar).apply()
     }
 
     override fun onCleared() = core.stop()

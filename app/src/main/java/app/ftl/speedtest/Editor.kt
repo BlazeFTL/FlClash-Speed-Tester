@@ -1,5 +1,7 @@
 package app.ftl.speedtest
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -88,7 +90,7 @@ fun EditorScreen(model: SpeedModel, index: Int, close: () -> Unit) {
 
     fun save() {
         if (value.text.isNotBlank()) {
-            val item = Script(name.ifBlank { "Script ${index + 1}" }, value.text, script?.on ?: true)
+            val item = Script(name.ifBlank { "Script ${index + 1}" }, value.text, script?.on ?: true, script?.url.orEmpty(), System.currentTimeMillis())
             model.updateScripts(if (script == null) model.scripts + item else model.scripts.mapIndexed { i, s -> if (i == index) item else s })
         }
         close()
@@ -155,13 +157,17 @@ fun EditorScreen(model: SpeedModel, index: Int, close: () -> Unit) {
                     } else {
                         Item("Undo", Ico.undo, undo.isNotEmpty()) { step(undo, redo) }
                         Item("Redo", Ico.redo, redo.isNotEmpty()) { step(redo, undo) }
-                        Item("Size", Ico.textSize) { sizes = true }
+                        DropdownMenuItem(
+                            { Text("Size") }, { sizes = true },
+                            leadingIcon = { Icon(Ico.textSize, null) },
+                            trailingIcon = { Icon(Ico.chevron, null, Modifier.size(18.dp)) }
+                        )
                         DropdownMenuItem(
                             { Text("Word wrap") }, { wrap = !wrap; menu = false },
                             leadingIcon = { Icon(Ico.wrap, null) },
                             trailingIcon = { if (wrap) Icon(Icons.Default.Check, null) }
                         )
-                        if (script != null) Item("Delete", Icons.Default.Delete) { menu = false; deleting = true }
+                        if (script != null) Item("Delete", Ico.trash) { menu = false; deleting = true }
                     }
                 }
             }
@@ -173,7 +179,7 @@ fun EditorScreen(model: SpeedModel, index: Int, close: () -> Unit) {
                 IconButton({ searching = false; query = "" }) { Icon(Icons.Default.Close, "Close") }
             }
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().imePadding().navigationBarsPadding()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).imePadding().navigationBarsPadding()) {
             val full = maxHeight
             Row(Modifier.verticalScroll(vertical)) {
                 val height = with(LocalDensity.current) { (layout?.size?.height ?: 0).toDp() }
@@ -183,7 +189,7 @@ fun EditorScreen(model: SpeedModel, index: Int, close: () -> Unit) {
                     var offset = 0
                     var number = 1
                     while (true) {
-                        val label = measurer.measure("$number", style.copy(color = muted))
+                        val label = measurer.measure("$number", style.copy(color = muted.copy(alpha = 0.7f), fontSize = (font - 3).sp))
                         drawText(label, topLeft = Offset(size.width - label.size.width - 8.dp.toPx(), result.getLineTop(result.getLineForOffset(offset))))
                         val end = text.indexOf('\n', offset)
                         if (end < 0) break
@@ -197,7 +203,20 @@ fun EditorScreen(model: SpeedModel, index: Int, close: () -> Unit) {
                         value = value,
                         onValueChange = { edit(it) },
                         modifier = (if (wrap) Modifier.fillMaxWidth() else Modifier.horizontalScroll(horizontal).widthIn(min = wide))
-                            .heightIn(min = full).padding(end = 12.dp),
+                            .heightIn(min = full).padding(end = 12.dp).drawBehind {
+                            val result = layout ?: return@drawBehind
+                            val source = result.layoutInput.text.text
+                            val step = measurer.measure("  ", style).size.width.toFloat()
+                            var start = 0
+                            source.split('\n').forEach { row ->
+                                val top = result.getLineTop(result.getLineForOffset(start))
+                                val bottom = result.getLineBottom(result.getLineForOffset(start + row.length))
+                                repeat(row.takeWhile { it == ' ' }.length / 2) {
+                                    drawLine(muted.copy(alpha = 0.25f), Offset(it * step + 1f, top), Offset(it * step + 1f, bottom), 1.dp.toPx())
+                                }
+                                start += row.length + 1
+                            }
+                        },
                         textStyle = style,
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                         visualTransformation = transform,

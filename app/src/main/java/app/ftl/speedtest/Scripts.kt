@@ -20,15 +20,15 @@ import java.net.URL
 import java.util.regex.Pattern
 import kotlin.coroutines.resume
 
-data class Script(val name: String, val code: String, val on: Boolean = true)
+data class Script(val name: String, val code: String, val on: Boolean = true, val url: String = "", val updated: Long = 0L)
 
 fun readScripts(text: String): List<Script> = runCatching {
     val a = JSONArray(text)
-    List(a.length()) { a.getJSONObject(it).run { Script(getString("name"), getString("code"), getBoolean("on")) } }
+    List(a.length()) { a.getJSONObject(it).run { Script(getString("name"), getString("code"), getBoolean("on"), optString("url"), optLong("updated")) } }
 }.getOrDefault(emptyList())
 
 fun writeScripts(list: List<Script>): String =
-    JSONArray(list.map { JSONObject().put("name", it.name).put("code", it.code).put("on", it.on) }).toString()
+    JSONArray(list.map { JSONObject().put("name", it.name).put("code", it.code).put("on", it.on).put("url", it.url).put("updated", it.updated) }).toString()
 
 suspend fun fetch(url: String): String = withContext(Dispatchers.IO) {
     val c = URL(url).openConnection() as HttpURLConnection

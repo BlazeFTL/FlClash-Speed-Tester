@@ -1,5 +1,7 @@
 package app.ftl.speedtest
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -36,13 +38,13 @@ private val ACCENTS = listOf(0xFFF34845, 0xFF007AFF, 0xFFC930E0, 0xFFFF2D55, 0xF
 fun ToolsScreen(open: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Tools")
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Header("Settings")
             Tile {
                 NavRow("Theme", Ico.palette) { open("theme") }
-                Line()
-                NavRow("Scripts", Icons.Default.Edit) { open("scripts") }
-                Line()
+                HorizontalDivider(Modifier.padding(start = 52.dp, end = 20.dp))
+                NavRow("Scripts", Ico.script) { open("scripts") }
+                HorizontalDivider(Modifier.padding(start = 52.dp, end = 20.dp))
                 NavRow("Speed test", Ico.bolt) { open("test") }
             }
         }
@@ -51,10 +53,10 @@ fun ToolsScreen(open: (String) -> Unit) {
 
 @Composable
 private fun NavRow(label: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null)
-        Text(label, Modifier.weight(1f).padding(start = 16.dp))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).height(52.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(20.dp))
+        Text(label, Modifier.weight(1f).padding(start = 12.dp))
+        Icon(Ico.chevron, null, Modifier.size(20.dp))
     }
 }
 
@@ -143,6 +145,9 @@ fun ThemeScreen(model: SpeedModel, back: () -> Unit) {
                 Slider(speed, { speed = it }, valueRange = 0f..2f, steps = 7, onValueChangeFinished = { model.updateLook(look.copy(speed = speed)) })
             }
         }
+        Header("Progress bar", icon = Ico.sync)
+        Choices(BARS, look.bar) { model.updateLook(look.copy(bar = it)) }
+        Tile { Bar(0.6f, look.bar, Modifier.padding(20.dp)) }
         Header("Text scaling", icon = Ico.textSize)
         Choices(listOf("Follow system", "Custom"), if (look.scale > 0f) 1 else 0) { model.updateLook(look.copy(scale = if (it == 0) 0f else 1f)) }
         if (look.scale > 0f) Tile {
@@ -173,6 +178,7 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
     BackHandler(onBack = done)
     Page("Speed test", done) {
         Header("Test file links", icon = Ico.link)
+        Text("One direct download link per line.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Tile {
             val clear = Color.Transparent
             TextField(
@@ -198,13 +204,31 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
 
 @Composable
 fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    var link by rememberSaveable { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { model.fileScript(it) } }
     BackHandler(onBack = back)
-    Page("Scripts", back, actions = { CircleButton(Icons.Default.Add, "Add script") { edit(model.scripts.size) } }) {
+    Page("Scripts", back, actions = {
+        Box {
+            CircleButton(Ico.addCircle, "Add script") { adding = true }
+            Menu(adding, { adding = false }) {
+                Item("Start from scratch", Ico.script) { adding = false; edit(model.scripts.size) }
+                Item("Import from URL", Ico.link) { adding = false; link = true }
+                Item("Import from file", Ico.file) { adding = false; picker.launch(arrayOf("*/*")) }
+            }
+        }
+    }) {
         if (model.scripts.isEmpty()) Text("Tap + to add a script", Modifier.padding(16.dp))
-        model.scripts.forEachIndexed { i, script ->
-            Tile(Modifier.clip(Round).clickable { edit(i) }) {
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(script.name, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
+        else Tile {
+            model.scripts.forEachIndexed { i, script ->
+                if (i > 0) Line()
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(Modifier.fillMaxWidth().clickable { edit(i) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(script.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(if (script.url.isEmpty()) "Local" else "Remote", style = MaterialTheme.typography.bodySmall, color = muted)
+                    }
+                    if (script.updated > 0) Text(ago(script.updated), Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodySmall, color = muted)
                     Switch(checked = script.on, onCheckedChange = { on ->
                         model.updateScripts(model.scripts.mapIndexed { j, s -> if (j == i) s.copy(on = on) else s })
                     })
@@ -212,4 +236,5 @@ fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
             }
         }
     }
+    if (link) InputDialog("Import script", "URL", { link = false }) { link = false; model.linkScript(it) }
 }

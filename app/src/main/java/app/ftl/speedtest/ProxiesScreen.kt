@@ -1,5 +1,8 @@
 package app.ftl.speedtest
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,15 +38,26 @@ private val byDelay = compareBy<Node> {
 }
 
 @Composable
-private fun Progress(value: Float, modifier: Modifier = Modifier) {
+private fun Progress(value: Float, style: Int, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (value < 0) {
-            LinearProgressIndicator(Modifier.weight(1f))
-        } else {
-            val shown by animateFloatAsState(value, tween(ms()), label = "progress")
-            LinearProgressIndicator(progress = { shown }, modifier = Modifier.weight(1f))
-            Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
-        }
+        val shown by animateFloatAsState(value, tween(ms()), label = "progress")
+        Bar(if (value < 0) -1f else shown, style, Modifier.weight(1f))
+        if (value >= 0) Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun Action(label: String, icon: ImageVector, modifier: Modifier, enabled: Boolean, strong: Boolean, shape: Shape, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Button(
+        onClick, modifier.height(52.dp), enabled, shape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (strong) scheme.primary else scheme.primaryContainer,
+            contentColor = if (strong) scheme.onPrimary else scheme.primary
+        )
+    ) {
+        Icon(icon, null, Modifier.size(20.dp))
+        Text(label, Modifier.padding(start = 8.dp), maxLines = 1)
     }
 }
 
@@ -64,7 +78,7 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
         LazyColumn(
             modifier = Modifier.weight(1f),
             state = state,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(list, key = if (unique) { n: Node -> n.name } else null) { n ->
@@ -96,20 +110,26 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                                 }
                             }
                         }
-                        n.progress?.let { Progress(it, Modifier.padding(top = 8.dp)) }
+                        n.progress?.let { Progress(it, model.look.bar, Modifier.padding(top = 8.dp)) }
                     }
                 }
             }
         }
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-            Text(model.status, style = MaterialTheme.typography.bodySmall, maxLines = 5)
-            if (model.busy) Progress(model.progress, Modifier.padding(top = 6.dp))
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (model.busy) {
-                    Button(onClick = model::stop, modifier = Modifier.fillMaxWidth()) { Text("Stop") }
-                } else {
-                    FilledTonalButton(onClick = model::check, modifier = Modifier.weight(1f), enabled = model.nodes.isNotEmpty()) { Text("Check alive") }
-                    Button(onClick = { model.speedTest() }, modifier = Modifier.weight(1f), enabled = model.nodes.any { (it.delay ?: 0) > 0 }) { Text("Speed test") }
+        Tile(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ico.globe, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(model.status, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, color = muted, maxLines = 5)
+                }
+                if (model.busy) Progress(model.progress, model.look.bar)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val shape = RoundedCornerShape(18.dp)
+                    if (model.busy) {
+                        Action("Stop", Ico.stop, Modifier.weight(1f), true, true, shape, model::stop)
+                    } else {
+                        Action("Check alive", Ico.radar, Modifier.weight(1f), model.nodes.isNotEmpty(), false, shape, model::check)
+                        Action("Speed test", Ico.bolt, Modifier.weight(1f), model.nodes.any { (it.delay ?: 0) > 0 }, true, shape) { model.speedTest() }
+                    }
                 }
             }
         }
@@ -130,7 +150,7 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                 (node.error ?: node.source)?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = if (node.error != null) MaterialTheme.colorScheme.error else muted)
                 }
-                if (model.busy) Progress(node.progress ?: -1f)
+                if (model.busy) Progress(node.progress ?: -1f, model.look.bar)
                 Button(onClick = { if (model.busy) model.stop() else model.speedTest(index) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (model.busy) "Stop" else "Test speed")
                 }

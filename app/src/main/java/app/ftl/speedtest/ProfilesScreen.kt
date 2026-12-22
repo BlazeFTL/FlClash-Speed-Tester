@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 
-private fun ago(time: Long): String {
+fun ago(time: Long): String {
     val m = (System.currentTimeMillis() - time) / 60000
     return when {
         m < 1 -> "now"
@@ -67,7 +67,7 @@ fun ProfilesScreen(model: SpeedModel, state: LazyListState) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Tap + to import YAML or TXT files") }
         }
         val time = ms()
-        LazyColumn(state = state, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(model.profiles, key = { it.id }) { Box(Modifier.animateItem(tween(time), tween(time), tween(time))) { ProfileCard(model, it) } }
         }
     }
@@ -96,9 +96,9 @@ private fun ProfileCard(model: SpeedModel, p: Profile) {
             }
         }
         Menu(menu, { menu = false }) {
-            Item("Rename", Icons.Default.Edit) { menu = false; dialog = 1 }
-            if (p.url.isNotEmpty()) Item("Update", Icons.Default.Refresh) { menu = false; model.sync(p.id) }
-            Item("Delete", Icons.Default.Delete) { menu = false; dialog = 2 }
+            Item("Rename", Ico.script) { menu = false; dialog = 1 }
+            if (p.url.isNotEmpty()) Item("Update", Ico.sync) { menu = false; model.sync(p.id) }
+            Item("Delete", Ico.trash) { menu = false; dialog = 2 }
         }
     }
     if (dialog == 1) InputDialog("Rename", "Name", { dialog = 0 }, p.name) { model.rename(p.id, it); dialog = 0 }
