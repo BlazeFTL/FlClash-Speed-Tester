@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 
 data class Agent(val name: String, val value: String)
-data class Check(val ok: Boolean, val text: String)
+data class Check(val ok: Boolean, val text: String, val ms: Long = Long.MAX_VALUE)
 
 private const val CHROME = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0"
 
@@ -112,7 +112,10 @@ class Web(private val agent: String) {
                 code !in 200..299 -> Check(false, "HTTP $code")
                 c.isPage -> Check(false, "Web page")
                 c.inputStream.use { it.read(ByteArray(8192)) } <= 0 -> Check(false, "Empty")
-                else -> Check(true, "OK ${(System.nanoTime() - start) / 1_000_000} ms")
+                else -> {
+                    val ms = (System.nanoTime() - start) / 1_000_000
+                    Check(true, "OK $ms ms", ms)
+                }
             }
         } finally {
             c.disconnect()

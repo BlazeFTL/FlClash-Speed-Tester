@@ -222,7 +222,22 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
         back()
     }
     BackHandler(onBack = done)
-    Page("Speed test", done) {
+    LaunchedEffect(model.sortDue) {
+        if (model.sortDue) {
+            val sorted = model.sortLinks(urls.text)
+            if (sorted != urls.text) urls = TextFieldValue(sorted)
+        }
+    }
+    Page("Speed test", done, actions = {
+        FilterChip(
+            selected = model.autoSort,
+            onClick = model::toggleAutoSort,
+            label = { Text("Auto sort") },
+            leadingIcon = if (model.autoSort) {
+                { Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }
+            } else null
+        )
+    }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Header("Test file links", Modifier.weight(1f), Ico.link)
             CircleButton(Icons.Default.Refresh, "Reset links", urls.text != DEFAULT_URLS) { urls = TextFieldValue(DEFAULT_URLS) }
@@ -249,16 +264,19 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
 private fun LinkCheck(model: SpeedModel, text: String, change: (String) -> Unit) {
     val links = text.lines().map { it.trim() }.filter { it.startsWith("http") }.distinct()
     FilledTonalButton({ model.testLinks(links) }, Modifier.fillMaxWidth().height(48.dp), enabled = !model.checking && links.isNotEmpty()) {
-        Text(if (model.checking) "Testing\u2026" else "Test links")
+        Text(if (model.checking) "Testing ${model.checks.size}/${model.checkTotal}" else "Test links")
     }
     val tested = links.mapNotNull { url -> model.checks[url]?.let { url to it } }
-    if (tested.isEmpty()) return
+    val rows = links.map { it to model.checks[it] }.filter { model.checking || it.second != null }
+    if (rows.isEmpty()) return
     Tile {
-        tested.forEachIndexed { i, (url, check) ->
+        if (model.checking) Bar(model.checks.size / model.checkTotal.coerceAtLeast(1).toFloat(), model.look.bar, Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        rows.forEachIndexed { i, (url, check) ->
             if (i > 0) Line()
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(url.substringAfter("://"), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(check.text, style = MaterialTheme.typography.labelMedium, color = if (check.ok) Color(0xFF2E9E5B) else MaterialTheme.colorScheme.error)
+                if (check == null) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                else Text(check.text, style = MaterialTheme.typography.labelMedium, color = if (check.ok) Color(0xFF2E9E5B) else MaterialTheme.colorScheme.error)
             }
         }
     }
