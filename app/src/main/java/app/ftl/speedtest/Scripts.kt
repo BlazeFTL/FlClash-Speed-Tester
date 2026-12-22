@@ -30,16 +30,18 @@ fun readScripts(text: String): List<Script> = runCatching {
 fun writeScripts(list: List<Script>): String =
     JSONArray(list.map { JSONObject().put("name", it.name).put("code", it.code).put("on", it.on) }).toString()
 
-suspend fun download(text: String): String = withContext(Dispatchers.IO) {
+suspend fun fetch(url: String): String = withContext(Dispatchers.IO) {
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.connectTimeout = 10000
+    c.readTimeout = 15000
+    c.setRequestProperty("User-Agent", "clash.meta")
+    c.inputStream.bufferedReader().use { it.readText() }
+}
+
+suspend fun download(text: String): String {
     val t = text.removePrefix("\uFEFF").trim()
-    if (!t.startsWith("http") || '\n' in t) return@withContext t
-    runCatching {
-        val c = URL(t).openConnection() as HttpURLConnection
-        c.connectTimeout = 10000
-        c.readTimeout = 15000
-        c.setRequestProperty("User-Agent", "clash.meta")
-        c.inputStream.bufferedReader().use { it.readText() }
-    }.getOrDefault(t)
+    if (!t.startsWith("http") || '\n' in t) return t
+    return runCatching { fetch(t) }.getOrDefault(t)
 }
 
 suspend fun runScripts(context: Context, original: String, body: String, scripts: List<Script>): String {

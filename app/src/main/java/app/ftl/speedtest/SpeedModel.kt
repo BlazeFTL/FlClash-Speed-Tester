@@ -1,0 +1,271 @@
+package app.ftl.speedtest
+
+import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+
+private val DEFAULT_URLS = listOf(
+    "https://speed.cloudflare.com/__down?bytes=90000000",
+    "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb",
+    "http://cachefly.cachefly.net/100mb.test"
+).joinToString("\n")
+
+class SpeedModel(app: Application) : AndroidViewModel(app) {
+    private val core = Core(app)
+    private val store = ProfileStore(app)
+    private val prefs = app.getSharedPreferences("settings", 0)
+    private var job: Job? = null
+    val nodes = mutableStateListOf<Node>()
+    var busy by mutableStateOf(false)
+        private set
+    var status by mutableStateOf("Select a profile")
+        private set
+    var progress by mutableFloatStateOf(0f)
+        private set
+    var current by mutableIntStateOf(-1)
+        private set
+    var urls by mutableStateOf(prefs.getString("urls", DEFAULT_URLS)!!)
+        private set
+    var connections by mutableIntStateOf(prefs.getInt("connections", 8))
+        private set
+    var seconds by mutableIntStateOf(prefs.getInt("seconds", 10))
+        private set
+    var hideTimeout by mutableStateOf(prefs.getBoolean("hideTimeout", false))
+        private set
+    var scripts by mutableStateOf(readScripts(prefs.getString("scripts", "")!!))
+        private set
+    var profiles by mutableStateOf(store.read())
+        private set
+    var selected by mutableStateOf(prefs.getString("selected", "")!!)
+        private set
+    var look by mutableStateOf(readLook())
+        private set
+    private var used = emptyList<Script>()
+    private var source: String? = null
+    private var base = ""
+    private var applied: String? = null
+
+    private fun task(block: suspend CoroutineScope.() -> Unit) {
+        val previous = job
+        job = viewModelScope.launch {
+            previous?.cancelAndJoin()
+            busy = true
+            progress = -1f
+            try {
+                block()
+            } catch (e: CancellationException) {
+                status = "Stopped"
+                throw e
+            } catch (e: Exception) {
+                status = e.message ?: "Failed"
+            } finally {
+                busy = false
+                current = -1
+                nodes.indices.forEach { if (nodes[it].progress != null) nodes[it] = nodes[it].copy(progress = null) }
+            }
+        }
+    }
+
+    private fun toast(text: String) = Toast.makeText(getApplication<Application>(), text, Toast.LENGTH_SHORT).show()
+
+    private fun put(list: List<Profile>) {
+        profiles = list
+        store.write(list)
+    }
+
+    private fun choose(id: String) {
+        selected = id
+        prefs.edit().putString("selected", id).apply()
+        load()
+    }
+
+    fun select(id: String) {
+        if (id == selected && (busy || nodes.isNotEmpty())) return
+        choose(id)
+    }
+
+    private fun add(name: String, text: String, url: String = "") {
+        val profile = store.create(name, text, url)
+        put(profiles + profile)
+        if (profiles.none { it.id == selected }) choose(profile.id)
+    }
+
+    fun importFiles(uris: List<Uri>) {
+        val resolver = getApplication<Application>().contentResolver
+        uris.forEach { uri ->
+            runCatching {
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                add(name ?: "Profile", resolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+            }.onFailure { toast("Cannot read file") }
+        }
+    }
+
+    fun addLink(url: String) = viewModelScope.launch {
+        toast("Downloading")
+        runCatching { fetch(url) }
+            .onSuccess {
+                val link = Uri.parse(url)
+                add(link.lastPathSegment?.takeIf { part -> '.' in part } ?: link.host ?: "Link", it, url)
+            }
+            .onFailure { toast("Download failed") }
+    }
+
+    fun sync(only: String? = null) = viewModelScope.launch {
+        val links = profiles.filter { it.url.isNotEmpty() && (only == null || it.id == only) }
+        if (links.isEmpty()) return@launch toast("No link profiles")
+        var failed = 0
+        links.forEach { p ->
+            runCatching { fetch(p.url) }.onSuccess { text ->
+                if (profiles.any { it.id == p.id }) {
+                    store.file(p.id).writeText(text)
+                    put(profiles.map { if (it.id == p.id) it.copy(updated = System.currentTimeMillis()) else it })
+                    if (p.id == selected) load()
+                }
+            }.onFailure { failed++ }
+        }
+        toast(if (failed == 0) "Updated" else "$failed failed")
+    }
+
+    fun rename(id: String, name: String) = put(profiles.map { if (it.id == id) it.copy(name = name) else it })
+
+    fun delete(id: String) {
+        store.file(id).delete()
+        put(profiles.filter { it.id != id })
+        if (id == selected) choose("")
+    }
+
+    fun reorder(list: List<Profile>) = put(list)
+
+    private fun load() = task {
+        nodes.clear()
+        applied = null
+        source = null
+        val file = store.file(selected)
+        if (selected.isEmpty() || !file.exists()) {
+            core.stop()
+            status = "Select a profile"
+            return@task
+        }
+        status = "Loading"
+        val text = file.readText()
+        source = text
+        used = scripts.filter { it.on }
+        base = if (used.isEmpty()) text else download(text)
+        nodes.addAll(refresh().orEmpty())
+        status = "${nodes.size} proxies"
+    }
+
+    private suspend fun refresh(): List<Node>? {
+        val config = runScripts(getApplication<Application>(), source!!, base, used)
+        if (config == applied) return null
+        applied = null
+        val list = core.start(config)
+        applied = config
+        return list
+    }
+
+    fun updateScripts(list: List<Script>) {
+        scripts = list
+        prefs.edit().putString("scripts", writeScripts(list)).apply()
+    }
+
+    fun applyScripts() {
+        if (selected.isNotEmpty() && scripts.filter { it.on } != used) load()
+    }
+
+    private fun requireNoVpn() {
+        val manager = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        if (manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
+            error("VPN is on. Turn it off so tests use your internet provider")
+    }
+
+    fun check() = task {
+        requireNoVpn()
+        refresh()
+        progress = 0f
+        var done = 0
+        val gate = Semaphore(32)
+        nodes.indices.forEach { nodes[it] = Node(nodes[it].name, nodes[it].type, nodes[it].provider) }
+        coroutineScope {
+            nodes.indices.forEach { i ->
+                launch {
+                    gate.withPermit {
+                        nodes[i] = nodes[i].copy(progress = -1f)
+                        val delay = core.ping(nodes[i])
+                        nodes[i] = nodes[i].copy(delay = delay, progress = null)
+                        progress = ++done / nodes.size.toFloat()
+                        status = "Checked $done of ${nodes.size}"
+                    }
+                }
+            }
+        }
+        status = "${nodes.count { (it.delay ?: 0) > 0 }} of ${nodes.size} alive"
+    }
+
+    fun speedTest(only: Int? = null) = task {
+        requireNoVpn()
+        val mine = core.ip(true) ?: "unknown"
+        val alive = if (only != null) listOf(only) else nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }.sortedBy { nodes[it].delay }
+        alive.forEach { nodes[it] = nodes[it].copy(speed = null, ip = null, source = null, error = null) }
+        val links = urls.lines().map { it.trim() }.filter { it.startsWith("http") }
+        alive.forEachIndexed { done, i ->
+            current = i
+            progress = done / alive.size.toFloat()
+            status = if (only != null) "Testing ${nodes[i].name}" else "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
+            nodes[i] = nodes[i].copy(progress = 0f)
+            refresh()
+            val result = core.speed(nodes[i], links, seconds, connections) { speed, part ->
+                nodes[i] = nodes[i].copy(speed = speed, progress = part)
+                progress = (done + part) / alive.size
+            }
+            nodes[i] = nodes[i].copy(speed = result.rate, source = result.source, error = result.error, progress = 1f)
+            progress = (done + 1f) / alive.size
+            val ip = if (result.rate > 0) core.ip(false) else null
+            nodes[i] = nodes[i].copy(ip = ip, progress = null)
+        }
+        status = "Speed test finished. Your IP: $mine"
+    }
+
+    fun stop() { job?.cancel() }
+
+    fun save(newUrls: String, newSeconds: Int, newConnections: Int, newHideTimeout: Boolean) {
+        hideTimeout = newHideTimeout
+        urls = newUrls.trim().ifEmpty { DEFAULT_URLS }
+        seconds = newSeconds.coerceIn(3, 60)
+        connections = newConnections.coerceIn(1, 32)
+        prefs.edit().putString("urls", urls).putInt("seconds", seconds).putInt("connections", connections).putBoolean("hideTimeout", hideTimeout).apply()
+    }
+
+    private fun readLook() = Look(
+        prefs.getInt("mode", 0), prefs.getBoolean("black", false), prefs.getInt("color", BLUE),
+        prefs.getBoolean("floating", true), prefs.getBoolean("slide", true), prefs.getFloat("scale", 0f)
+    )
+
+    fun updateLook(new: Look) {
+        look = new
+        prefs.edit().putInt("mode", new.mode).putBoolean("black", new.black).putInt("color", new.color)
+            .putBoolean("floating", new.floating).putBoolean("slide", new.slide).putFloat("scale", new.scale).apply()
+    }
+
+    override fun onCleared() = core.stop()
+
+    init {
+        val old = File(app.filesDir, "import.txt")
+        if (old.exists()) {
+            add("Imported", old.readText())
+            old.delete()
+        }
+        if (job == null) load()
+    }
+}
