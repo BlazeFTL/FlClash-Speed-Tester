@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
@@ -122,16 +124,16 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         status = "${nodes.count { (it.delay ?: 0) > 0 }} of ${nodes.size} alive"
     }
 
-    fun speedTest() = task {
+    fun speedTest(only: Int? = null) = task {
         requireNoVpn()
         val mine = core.ip(true) ?: "unknown"
-        val alive = nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }
+        val alive = if (only != null) listOf(only) else nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }
         alive.forEach { nodes[it] = nodes[it].copy(speed = null, ip = null, source = null, error = null) }
         val links = urls.lines().map { it.trim() }.filter { it.startsWith("http") }
         alive.forEachIndexed { done, i ->
             current = i
             progress = done / alive.size.toFloat()
-            status = "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
+            status = if (only != null) "Testing ${nodes[i].name}" else "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
             val result = core.speed(nodes[i], links, seconds, connections) { nodes[i] = nodes[i].copy(speed = it) }
             nodes[i] = nodes[i].copy(speed = result.rate, source = result.source, error = result.error, ip = if (result.rate > 0) core.ip(false) else null)
         }
@@ -182,6 +184,7 @@ private fun rate(bytes: Float) = if (bytes >= 1048576f) "%.2f MB/s".format(bytes
 fun App(model: SpeedModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::pick) }
     var settings by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Int?>(null) }
     val view = LocalView.current
     SideEffect { view.keepScreenOn = model.busy }
 
@@ -202,7 +205,7 @@ fun App(model: SpeedModel) {
                             Button(onClick = model::stop, modifier = Modifier.fillMaxWidth()) { Text("Stop") }
                         } else {
                             FilledTonalButton(onClick = model::check, modifier = Modifier.weight(1f), enabled = model.nodes.isNotEmpty()) { Text("Check alive") }
-                            Button(onClick = model::speedTest, modifier = Modifier.weight(1f), enabled = model.nodes.any { (it.delay ?: 0) > 0 }) { Text("Speed test") }
+                            Button(onClick = { model.speedTest() }, modifier = Modifier.weight(1f), enabled = model.nodes.any { (it.delay ?: 0) > 0 }) { Text("Speed test") }
                         }
                     }
                 }
@@ -217,7 +220,10 @@ fun App(model: SpeedModel) {
         ) {
             items(list) { n ->
                 val colors = if (n === model.nodes.getOrNull(model.current)) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors()
-                Card(colors = colors, modifier = Modifier.fillMaxWidth()) {
+                val open = Modifier.fillMaxWidth().clip(CardDefaults.shape).clickable(enabled = !model.busy && (n.delay ?: 0) > 0) {
+                    selected = model.nodes.indexOfFirst { it === n }
+                }
+                Card(colors = colors, modifier = open) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
@@ -241,6 +247,30 @@ fun App(model: SpeedModel) {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    val index = selected
+    val node = index?.let { model.nodes.getOrNull(it) }
+    if (index != null && node != null) {
+        ModalBottomSheet(onDismissRequest = { selected = null }) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(node.name, style = MaterialTheme.typography.titleLarge)
+                Text(listOfNotNull(node.type, "${node.delay} ms", node.ip).joinToString(", "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(node.speed?.let { if (it < 0) "Failed" else rate(it) } ?: "Not tested", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+                (node.error ?: node.source)?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = if (node.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Button(onClick = { if (model.busy) model.stop() else model.speedTest(index) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (model.busy) "Stop" else "Test speed")
+                }
+                Text(model.status, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
