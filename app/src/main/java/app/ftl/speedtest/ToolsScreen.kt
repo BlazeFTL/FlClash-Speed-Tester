@@ -1,5 +1,10 @@
 package app.ftl.speedtest
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -38,7 +43,7 @@ fun ToolsScreen(open: (String) -> Unit) {
                 Line()
                 NavRow("Scripts", Icons.Default.Edit) { open("scripts") }
                 Line()
-                NavRow("Speed test", Icons.Default.Settings) { open("test") }
+                NavRow("Speed test", Ico.bolt) { open("test") }
             }
         }
     }
@@ -50,6 +55,38 @@ private fun NavRow(label: String, icon: ImageVector, onClick: () -> Unit) {
         Icon(icon, null)
         Text(label, Modifier.weight(1f).padding(start = 16.dp))
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+    }
+}
+
+private fun DrawScope.mock(dark: Boolean, black: Boolean, floating: Boolean, accent: Color) {
+    val w = size.width
+    val h = size.height
+    fun box(c: Color, x: Float, y: Float, bw: Float, bh: Float, r: Float = 0.06f) =
+        drawRoundRect(c, Offset(w * x, h * y), Size(w * bw, h * bh), CornerRadius(w * r))
+    val card = Color(if (!dark) 0xFFFBF8FA else if (black) 0xFF111113 else 0xFF2A2A30)
+    box(Color(if (!dark) 0xFFE4E2E6 else if (black) 0xFF000000 else 0xFF121214), 0f, 0f, 1f, 1f, 0.1f)
+    for (i in 0..2) {
+        box(card, 0.08f, 0.07f + i * 0.24f, 0.84f, 0.2f)
+        box(accent, 0.15f, 0.12f + i * 0.24f, if (i == 1) 0.6f else 0.3f, 0.06f)
+    }
+    if (floating) box(card, 0.14f, 0.82f, 0.72f, 0.13f, 0.1f) else box(card, 0f, 0.82f, 1f, 0.18f, 0f)
+    for (i in 0..2) box(if (i == 0) accent else Color.Gray, 0.27f + i * 0.2f, 0.86f, 0.07f, 0.05f)
+}
+
+@Composable
+private fun Thumb(dark: Boolean, black: Boolean = false, floating: Boolean = true) {
+    val accent = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(44.dp, 36.dp)) { mock(dark, black, floating, accent) }
+}
+
+@Composable
+private fun Value(label: String, icon: ImageVector, value: Int, range: IntRange, set: (Int) -> Unit) {
+    Header(label, icon = icon)
+    Tile {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text("$value", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+            Slider(value.toFloat(), { set(it.roundToInt()) }, valueRange = range.first.toFloat()..range.last.toFloat())
+        }
     }
 }
 
@@ -70,13 +107,19 @@ fun ThemeScreen(model: SpeedModel, back: () -> Unit) {
     val look = model.look
     var custom by remember { mutableStateOf(false) }
     var scale by remember(look.scale) { mutableFloatStateOf(look.scale) }
+    var speed by remember(look.speed) { mutableFloatStateOf(look.speed) }
+    val dark = isDark(look)
+    val accent = MaterialTheme.colorScheme.primary
     Page("Theme", back) {
-        Header("Theme mode")
-        Choices(listOf("Auto", "Light", "Dark"), look.mode) { model.updateLook(look.copy(mode = it)) }
-        Header("Pure black mode")
-        Choices(listOf("Standard", "Pure black"), if (look.black) 1 else 0) { model.updateLook(look.copy(black = it == 1)) }
+        Tile {
+            Canvas(Modifier.padding(16.dp).size(150.dp, 250.dp).align(Alignment.CenterHorizontally)) { mock(dark, look.black, look.floating, accent) }
+        }
+        Header("Theme mode", icon = Ico.sun)
+        Choices(listOf("Auto", "Light", "Dark"), look.mode, { Thumb(it == 2 || it == 0 && dark) }) { model.updateLook(look.copy(mode = it)) }
+        Header("Pure black mode", icon = Ico.screen)
+        Choices(listOf("Standard", "Pure black"), if (look.black) 1 else 0, { Thumb(true, it == 1) }) { model.updateLook(look.copy(black = it == 1)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Header("Theme color", Modifier.weight(1f))
+            Header("Theme color", Modifier.weight(1f), Ico.palette)
             CircleButton(Icons.Default.Refresh, "Reset color") { model.updateLook(look.copy(color = BLUE)) }
         }
         Tile {
@@ -89,11 +132,18 @@ fun ThemeScreen(model: SpeedModel, back: () -> Unit) {
                 CircleButton(Icons.Default.Add, "Custom color") { custom = true }
             }
         }
-        Header("Bottom bar")
-        Choices(listOf("Floating", "Docked"), if (look.floating) 0 else 1) { model.updateLook(look.copy(floating = it == 0)) }
-        Header("Tab animation")
+        Header("Bottom bar", icon = Ico.layers)
+        Choices(listOf("Floating", "Docked"), if (look.floating) 0 else 1, { Thumb(dark, look.black, it == 0) }) { model.updateLook(look.copy(floating = it == 0)) }
+        Header("Tab animation", icon = Ico.motion)
         Choices(listOf("Slide", "Fade"), if (look.slide) 0 else 1) { model.updateLook(look.copy(slide = it == 0)) }
-        Header("Text scaling")
+        Header("Animation speed", icon = Ico.timer)
+        Tile {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Text(if (speed == 0f) "Off" else "${speed}x")
+                Slider(speed, { speed = it }, valueRange = 0f..2f, steps = 7, onValueChangeFinished = { model.updateLook(look.copy(speed = speed)) })
+            }
+        }
+        Header("Text scaling", icon = Ico.textSize)
         Choices(listOf("Follow system", "Custom"), if (look.scale > 0f) 1 else 0) { model.updateLook(look.copy(scale = if (it == 0) 0f else 1f)) }
         if (look.scale > 0f) Tile {
             Column(Modifier.padding(20.dp)) {
@@ -113,16 +163,27 @@ fun ThemeScreen(model: SpeedModel, back: () -> Unit) {
 @Composable
 fun TestScreen(model: SpeedModel, back: () -> Unit) {
     var urls by rememberSaveable { mutableStateOf(model.urls) }
-    var connections by rememberSaveable { mutableStateOf(model.connections.toString()) }
-    var seconds by rememberSaveable { mutableStateOf(model.seconds.toString()) }
+    var connections by rememberSaveable { mutableIntStateOf(model.connections) }
+    var seconds by rememberSaveable { mutableIntStateOf(model.seconds) }
     var hide by rememberSaveable { mutableStateOf(model.hideTimeout) }
     val done = {
-        model.save(urls, seconds.toIntOrNull() ?: 10, connections.toIntOrNull() ?: 8, hide)
+        model.save(urls, seconds, connections, hide)
         back()
     }
     BackHandler(onBack = done)
-    val number = KeyboardOptions(keyboardType = KeyboardType.Number)
     Page("Speed test", done) {
+        Header("Test file links", icon = Ico.link)
+        Tile {
+            val clear = Color.Transparent
+            TextField(
+                urls, { urls = it }, Modifier.fillMaxWidth().padding(4.dp), placeholder = { Text("One link per line") },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                colors = TextFieldDefaults.colors(focusedContainerColor = clear, unfocusedContainerColor = clear, focusedIndicatorColor = clear, unfocusedIndicatorColor = clear)
+            )
+        }
+        Value("Connections", Ico.layers, connections, 1..32) { connections = it }
+        Value("Seconds per proxy", Ico.timer, seconds, 3..60) { seconds = it }
+        Spacer(Modifier.height(8.dp))
         Tile {
             Row(
                 Modifier.fillMaxWidth().toggleable(value = hide, role = Role.Switch, onValueChange = { hide = it }).padding(horizontal = 20.dp, vertical = 10.dp),
@@ -132,9 +193,6 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
                 Switch(checked = hide, onCheckedChange = null)
             }
         }
-        OutlinedTextField(urls, { urls = it }, Modifier.fillMaxWidth(), label = { Text("Test file links, one per line") })
-        OutlinedTextField(connections, { connections = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), label = { Text("Connections") }, keyboardOptions = number)
-        OutlinedTextField(seconds, { seconds = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), label = { Text("Seconds per proxy") }, keyboardOptions = number)
     }
 }
 

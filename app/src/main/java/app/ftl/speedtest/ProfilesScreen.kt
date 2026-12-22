@@ -1,5 +1,6 @@
 package app.ftl.speedtest
 
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -51,11 +52,11 @@ fun ProfilesScreen(model: SpeedModel, state: LazyListState) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Profiles") {
             Pill {
-                IconButton({ model.sync() }) { Icon(Icons.Default.Refresh, "Update links") }
+                IconButton({ model.sync() }) { Icon(Ico.sync, "Update links") }
                 IconButton({ sorting = true }, enabled = model.profiles.size > 1) { Icon(Ico.sort, "Sort") }
             }
             Box {
-                CircleButton(Icons.Default.Add, "Add") { adding = true }
+                CircleButton(Ico.addCircle, "Add") { adding = true }
                 Menu(adding, { adding = false }) {
                     Item("File", Ico.file) { adding = false; picker.launch(arrayOf("*/*")) }
                     Item("Link", Ico.link) { adding = false; link = true }
@@ -65,8 +66,9 @@ fun ProfilesScreen(model: SpeedModel, state: LazyListState) {
         if (model.profiles.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Tap + to import YAML or TXT files") }
         }
+        val time = ms()
         LazyColumn(state = state, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(model.profiles, key = { it.id }) { ProfileCard(model, it) }
+            items(model.profiles, key = { it.id }) { Box(Modifier.animateItem(tween(time), tween(time), tween(time))) { ProfileCard(model, it) } }
         }
     }
 

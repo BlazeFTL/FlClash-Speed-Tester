@@ -249,13 +249,13 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
 
     private fun readLook() = Look(
         prefs.getInt("mode", 0), prefs.getBoolean("black", false), prefs.getInt("color", BLUE),
-        prefs.getBoolean("floating", true), prefs.getBoolean("slide", true), prefs.getFloat("scale", 0f)
+        prefs.getBoolean("floating", true), prefs.getBoolean("slide", true), prefs.getFloat("scale", 0f), prefs.getFloat("speed", 1f)
     )
 
     fun updateLook(new: Look) {
         look = new
         prefs.edit().putInt("mode", new.mode).putBoolean("black", new.black).putInt("color", new.color)
-            .putBoolean("floating", new.floating).putBoolean("slide", new.slide).putFloat("scale", new.scale).apply()
+            .putBoolean("floating", new.floating).putBoolean("slide", new.slide).putFloat("scale", new.scale).putFloat("speed", new.speed).apply()
     }
 
     override fun onCleared() = core.stop()

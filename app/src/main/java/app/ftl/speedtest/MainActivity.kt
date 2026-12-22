@@ -1,5 +1,6 @@
 package app.ftl.speedtest
 
+import androidx.compose.animation.core.tween
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -52,7 +53,18 @@ private fun App(model: SpeedModel) {
     SideEffect { view.keepScreenOn = model.busy }
     val home = { page = "" }
 
-    when (page) {
+    val time = ms()
+    fun depth(p: String) = if (p == "") 0 else if (p == "editor") 2 else 1
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            val way = if (depth(targetState) > depth(initialState)) 1 else -1
+            slideInHorizontally(tween(time)) { it * way / 4 } + fadeIn(tween(time)) togetherWith
+                slideOutHorizontally(tween(time)) { -it * way / 4 } + fadeOut(tween(time / 2))
+        },
+        label = "page"
+    ) { shown ->
+    when (shown) {
         "theme" -> {
             BackHandler(onBack = home)
             ThemeScreen(model, home)
@@ -68,9 +80,9 @@ private fun App(model: SpeedModel) {
                 transitionSpec = {
                     if (model.look.slide) {
                         val way = if (targetState > initialState) 1 else -1
-                        slideInHorizontally { it * way } togetherWith slideOutHorizontally { -it * way }
+                        slideInHorizontally(tween(time)) { it * way } togetherWith slideOutHorizontally(tween(time)) { -it * way }
                     } else {
-                        fadeIn() togetherWith fadeOut()
+                        fadeIn(tween(time)) togetherWith fadeOut(tween(time))
                     }
                 },
                 label = "tab"
@@ -83,6 +95,7 @@ private fun App(model: SpeedModel) {
             }
             BottomBar(tab, model.look.floating) { tab = it }
         }
+    }
     }
 }
 
@@ -98,10 +111,11 @@ private fun BottomBar(tab: Int, floating: Boolean, select: (Int) -> Unit) {
         ) {
             Row((if (floating) Modifier else Modifier.navigationBarsPadding()).fillMaxWidth().padding(4.dp)) {
                 items.forEachIndexed { i, (label, icon) ->
-                    val color = if (i == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    val color by animateColorAsState(if (i == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, tween(ms()), label = "tint")
+                    val pill by animateColorAsState(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (i == tab) 1f else 0f), tween(ms()), label = "pill")
                     Column(
                         Modifier.weight(1f).clip(CircleShape)
-                            .background(if (i == tab) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                            .background(pill)
                             .selectable(i == tab, role = Role.Tab) { select(i) }
                             .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally

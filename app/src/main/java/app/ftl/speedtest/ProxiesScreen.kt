@@ -1,5 +1,8 @@
 package app.ftl.speedtest
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,7 +40,8 @@ private fun Progress(value: Float, modifier: Modifier = Modifier) {
         if (value < 0) {
             LinearProgressIndicator(Modifier.weight(1f))
         } else {
-            LinearProgressIndicator(progress = { value }, modifier = Modifier.weight(1f))
+            val shown by animateFloatAsState(value, tween(ms()), label = "progress")
+            LinearProgressIndicator(progress = { shown }, modifier = Modifier.weight(1f))
             Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
         }
     }
@@ -55,19 +59,21 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
         TopBar("Proxies")
         val shown = if (model.hideTimeout) model.nodes.filter { it.delay == null || it.delay > 0 } else model.nodes
         val list = shown.sortedWith(if (model.busy) byDelay else order)
+        val time = ms()
+        val unique = list.distinctBy { it.name }.size == list.size
         LazyColumn(
             modifier = Modifier.weight(1f),
             state = state,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(list) { n ->
+            items(list, key = if (unique) { n: Node -> n.name } else null) { n ->
                 val color = if (n === model.nodes.getOrNull(model.current)) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
                 val open = Modifier.clip(Round).clickable(enabled = !model.busy && (n.delay ?: 0) > 0) {
                     picked = model.nodes.indexOfFirst { it === n }
                 }
-                Tile(open, color) {
-                    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Tile(Modifier.animateItem(tween(time), tween(time), tween(time)).then(open), color) {
+                    Column(Modifier.animateContentSize(tween(time)).padding(horizontal = 20.dp, vertical = 14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
