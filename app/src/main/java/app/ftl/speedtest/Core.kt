@@ -137,14 +137,13 @@ class Core(private val ctx: Context) {
         var rate = -1f
         var high = 0f
         var low = Float.MAX_VALUE
+        val window = ArrayDeque<Pair<Long, Long>>()
         val warmup = minOf(3 * SECOND, seconds * SECOND / 4)
         try {
             val begin = System.nanoTime()
             var first = 0L
             var mark = 0L
             var markBytes = 0L
-            var last = 0L
-            var lastBytes = 0L
             while (true) {
                 delay(200)
                 val now = System.nanoTime()
@@ -159,30 +158,31 @@ class Core(private val ctx: Context) {
                 if (mark == 0L && now - first >= warmup) {
                     mark = now
                     markBytes = bytes
-                    last = now
-                    lastBytes = bytes
-                } else if (mark != 0L && now - last >= SECOND) {
-                    val sample = (bytes - lastBytes) * 1e9f / (now - last)
-                    high = maxOf(high, sample)
-                    low = minOf(low, sample)
-                    last = now
-                    lastBytes = bytes
                 }
-                onProgress(rate, ((now - first).toFloat() / (seconds * SECOND)).coerceIn(0f, 1f), high, if (high > 0) low else 0f)
+                window.addLast(now to bytes)
+                while (window.size > 1 && now - window[1].first >= SECOND) window.removeFirst()
+                val (since, before) = window.first()
+                if (now - since >= SECOND) {
+                    val sample = (bytes - before) * 1e9f / (now - since)
+                    high = maxOf(high, sample)
+                    if (mark != 0L && since >= mark) low = minOf(low, sample)
+                }
+                onProgress(rate, ((now - first).toFloat() / (seconds * SECOND)).coerceIn(0f, 1f), high, if (low < Float.MAX_VALUE) low else -1f)
                 if (done || now - first >= seconds * SECOND) break
             }
         } finally {
             active.set(false)
             runCatching { api("/connections", "DELETE") }
         }
-        Speed(rate, null, reason, if (high > 0) high else rate, if (high > 0) low else rate)
+        Speed(rate, null, reason, if (high > 0) high else rate, if (low < Float.MAX_VALUE) low else rate)
     }
 
     private fun pull(web: Web, url: String, total: AtomicLong, active: AtomicBoolean, fail: (String) -> Unit) {
         val buffer = ByteArray(65536)
-        var received = true
-        while (active.get() && received) {
-            received = false
+        var fails = 0
+        while (active.get()) {
+            var received = false
+            var timeout = false
             var con: HttpURLConnection? = null
             try {
                 val c = web.open(url, tunnel(), 10000)
@@ -190,23 +190,29 @@ class Core(private val ctx: Context) {
                 val code = c.responseCode
                 if (code !in 200..299) {
                     fail("HTTP $code")
-                    return
-                }
-                if (c.isPage) {
+                } else if (c.isPage) {
                     fail("Web page, not a file")
                     return
-                }
-                val input = c.inputStream
-                while (active.get()) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    total.addAndGet(read.toLong())
-                    received = true
+                } else {
+                    val input = c.inputStream
+                    while (active.get()) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total.addAndGet(read.toLong())
+                        received = true
+                    }
                 }
             } catch (e: Exception) {
-                fail(why(e))
+                timeout = e is SocketTimeoutException
+                if (active.get()) fail(why(e))
             } finally {
                 con?.disconnect()
+            }
+            if (received) {
+                fails = 0
+            } else {
+                if (total.get() == 0L && (timeout || ++fails >= 3)) return
+                if (active.get()) Thread.sleep(500)
             }
         }
     }

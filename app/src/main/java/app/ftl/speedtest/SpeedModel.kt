@@ -335,7 +335,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
                 nodes[i] = nodes[i].copy(
                     speed = speed, progress = part,
                     high = high.takeIf { it > 0 },
-                    low = low.takeIf { high > 0 }
+                    low = low.takeIf { it >= 0 }
                 )
                 progress = (done + part) / alive.size
             }

@@ -67,7 +67,7 @@ private fun Action(label: String, icon: ImageVector, modifier: Modifier, enabled
     }
 }
 
-private fun range(n: Node) = n.high?.let { high -> n.low?.let { "Max ${rate(high)}  \u00B7  Min ${rate(it)}" } }
+private fun range(n: Node) = n.high?.let { high -> "Max ${rate(high)}  \u00B7  Min ${n.low?.let { rate(it) } ?: "\u2026"}" }
 
 private fun rate(bytes: Float) = if (bytes >= 1048576f) "%.2f MB/s".format(bytes / 1048576f) else "%.0f KB/s".format(bytes / 1024f)
 
