@@ -35,6 +35,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
 
+private val DEFAULT_URLS = listOf(
+    "https://speed.cloudflare.com/__down?bytes=90000000",
+    "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb",
+    "http://cachefly.cachefly.net/100mb.test"
+).joinToString("\n")
+
 class SpeedModel(app: Application) : AndroidViewModel(app) {
     private val core = Core(app)
     private val prefs = app.getSharedPreferences("settings", 0)
@@ -49,7 +55,9 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         private set
     var current by mutableIntStateOf(-1)
         private set
-    var url by mutableStateOf(prefs.getString("url", "https://speed.cloudflare.com/__down?bytes=90000000")!!)
+    var urls by mutableStateOf(prefs.getString("urls", DEFAULT_URLS)!!)
+        private set
+    var connections by mutableIntStateOf(prefs.getInt("connections", 8))
         private set
     var seconds by mutableIntStateOf(prefs.getInt("seconds", 10))
         private set
@@ -98,7 +106,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         requireNoVpn()
         var done = 0
         val gate = Semaphore(32)
-        nodes.indices.forEach { nodes[it] = nodes[it].copy(delay = null, speed = null, ip = null) }
+        nodes.indices.forEach { nodes[it] = Node(nodes[it].name, nodes[it].type, nodes[it].provider) }
         coroutineScope {
             nodes.indices.forEach { i ->
                 launch {
@@ -118,23 +126,25 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         requireNoVpn()
         val mine = core.ip(true) ?: "unknown"
         val alive = nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }
-        alive.forEach { nodes[it] = nodes[it].copy(speed = null, ip = null) }
+        alive.forEach { nodes[it] = nodes[it].copy(speed = null, ip = null, source = null, error = null) }
+        val links = urls.lines().map { it.trim() }.filter { it.startsWith("http") }
         alive.forEachIndexed { done, i ->
             current = i
             progress = done / alive.size.toFloat()
             status = "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
-            val speed = core.speed(nodes[i], url, seconds) { nodes[i] = nodes[i].copy(speed = it) }
-            nodes[i] = nodes[i].copy(speed = speed, ip = if (speed > 0) core.ip(false) else null)
+            val result = core.speed(nodes[i], links, seconds, connections) { nodes[i] = nodes[i].copy(speed = it) }
+            nodes[i] = nodes[i].copy(speed = result.rate, source = result.source, error = result.error, ip = if (result.rate > 0) core.ip(false) else null)
         }
         status = "Speed test finished. Your IP: $mine"
     }
 
     fun stop() { job?.cancel() }
 
-    fun save(newUrl: String, newSeconds: Int) {
-        url = newUrl.trim()
+    fun save(newUrls: String, newSeconds: Int, newConnections: Int) {
+        urls = newUrls.trim().ifEmpty { DEFAULT_URLS }
         seconds = newSeconds.coerceIn(3, 60)
-        prefs.edit().putString("url", url).putInt("seconds", seconds).apply()
+        connections = newConnections.coerceIn(1, 32)
+        prefs.edit().putString("urls", urls).putInt("seconds", seconds).putInt("connections", connections).apply()
     }
 
     override fun onCleared() = core.stop()
@@ -212,6 +222,9 @@ fun App(model: SpeedModel) {
                         Column(Modifier.weight(1f)) {
                             Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                             Text(listOfNotNull(n.type, n.ip).joinToString(", "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            (n.error ?: n.source)?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = if (n.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             n.speed?.let {
@@ -233,15 +246,17 @@ fun App(model: SpeedModel) {
     }
 
     if (settings) {
-        var url by remember { mutableStateOf(model.url) }
+        var urls by remember { mutableStateOf(model.urls) }
+        var connections by remember { mutableStateOf(model.connections.toString()) }
         var seconds by remember { mutableStateOf(model.seconds.toString()) }
         AlertDialog(
             onDismissRequest = { settings = false },
-            confirmButton = { TextButton(onClick = { model.save(url, seconds.toIntOrNull() ?: 10); settings = false }) { Text("Save") } },
+            confirmButton = { TextButton(onClick = { model.save(urls, seconds.toIntOrNull() ?: 10, connections.toIntOrNull() ?: 8); settings = false }) { Text("Save") } },
             title = { Text("Speed test") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(url, { url = it }, label = { Text("Download URL") }, maxLines = 3)
+                    OutlinedTextField(urls, { urls = it }, label = { Text("Test file links, one per line") }, maxLines = 6)
+                    OutlinedTextField(connections, { connections = it.filter(Char::isDigit) }, label = { Text("Connections") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                     OutlinedTextField(seconds, { seconds = it.filter(Char::isDigit) }, label = { Text("Seconds per proxy") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 }
             }

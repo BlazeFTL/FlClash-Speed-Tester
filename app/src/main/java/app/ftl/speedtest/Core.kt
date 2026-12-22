@@ -6,8 +6,13 @@ import org.json.JSONObject
 import java.io.File
 import java.net.*
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
-data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null, val ip: String? = null)
+data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null, val ip: String? = null, val source: String? = null, val error: String? = null)
+data class Speed(val rate: Float, val source: String?, val error: String?)
+
+private const val SECOND = 1_000_000_000L
 
 private const val DELAY_URL = "https://www.gstatic.com/generate_204"
 private const val GROUP = "__speedtest"
@@ -92,44 +97,88 @@ class Core(private val ctx: Context) {
         }.getOrDefault(-1)
     }
 
-    suspend fun speed(n: Node, url: String, seconds: Int, onProgress: (Float) -> Unit): Float = withContext(Dispatchers.IO) {
-        var c: HttpURLConnection? = null
-        var bytes = 0L
-        var start = 0L
-        try {
+    suspend fun speed(n: Node, urls: List<String>, seconds: Int, connections: Int, onProgress: (Float) -> Unit): Speed = withContext(Dispatchers.IO) {
+        runCatching {
             api("/proxies/$GROUP", "PUT", JSONObject().put("name", n.name).toString())
             api("/connections", "DELETE")
-            val con = URL(url).openConnection(local()) as HttpURLConnection
-            c = con
-            con.connectTimeout = 8000
-            con.readTimeout = 8000
-            con.setRequestProperty("User-Agent", "Mozilla/5.0")
-            con.setRequestProperty("Accept-Encoding", "identity")
-            con.setRequestProperty("Connection", "close")
-            check(con.responseCode in 200..299)
-            val input = con.inputStream
-            val buffer = ByteArray(65536)
-            start = System.nanoTime()
-            var last = start
-            while (true) {
-                ensureActive()
-                val read = input.read(buffer)
-                if (read < 0) break
-                bytes += read
-                val now = System.nanoTime()
-                if (now - start >= seconds * 1_000_000_000L) break
-                if (now - last > 300_000_000L) {
-                    last = now
-                    onProgress(bytes * 1e9f / (now - start))
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        } finally {
-            c?.disconnect()
+        }.onFailure { return@withContext Speed(-1f, null, "Cannot select proxy") }
+        var reason = "No links set"
+        for (url in urls) {
+            val (rate, error) = measure(url, seconds, connections, onProgress)
+            if (rate > 0) return@withContext Speed(rate, runCatching { URL(url).host }.getOrNull(), null)
+            reason = "$error on all links"
         }
-        if (bytes > 0) bytes * 1e9f / (System.nanoTime() - start) else -1f
+        Speed(-1f, null, reason)
+    }
+
+    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float) -> Unit): Pair<Float, String> = coroutineScope {
+        val total = AtomicLong()
+        val active = AtomicBoolean(true)
+        var reason = "Timeout"
+        val workers = List(connections) { launch(Dispatchers.IO) { pull(url, total, active) { reason = it } } }
+        var rate = -1f
+        try {
+            val begin = System.nanoTime()
+            var first = 0L
+            var mark = 0L
+            var markBytes = 0L
+            while (true) {
+                delay(200)
+                val now = System.nanoTime()
+                val bytes = total.get()
+                val done = workers.all { it.isCompleted }
+                if (bytes == 0L) {
+                    if (done || now - begin > 10 * SECOND) break
+                    continue
+                }
+                if (first == 0L) first = now
+                rate = if (mark != 0L) (bytes - markBytes) * 1e9f / (now - mark) else bytes * 1e9f / (now - begin)
+                if (mark == 0L && now - first >= SECOND) {
+                    mark = now
+                    markBytes = bytes
+                }
+                onProgress(rate)
+                if (done || now - first >= seconds * SECOND) break
+            }
+        } finally {
+            active.set(false)
+            runCatching { api("/connections", "DELETE") }
+        }
+        rate to reason
+    }
+
+    private fun pull(url: String, total: AtomicLong, active: AtomicBoolean, fail: (String) -> Unit) {
+        val buffer = ByteArray(65536)
+        var received = true
+        while (active.get() && received) {
+            received = false
+            var con: HttpURLConnection? = null
+            try {
+                val c = URL(url).openConnection(local()) as HttpURLConnection
+                con = c
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                c.setRequestProperty("User-Agent", "Mozilla/5.0")
+                c.setRequestProperty("Accept-Encoding", "identity")
+                c.setRequestProperty("Connection", "close")
+                val code = c.responseCode
+                if (code !in 200..299) {
+                    fail("HTTP $code")
+                    return
+                }
+                val input = c.inputStream
+                while (active.get()) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total.addAndGet(read.toLong())
+                    received = true
+                }
+            } catch (e: Exception) {
+                fail(if (e is SocketTimeoutException) "Timeout" else "Unreachable")
+            } finally {
+                con?.disconnect()
+            }
+        }
     }
 
     suspend fun ip(direct: Boolean): String? = withContext(Dispatchers.IO) {
