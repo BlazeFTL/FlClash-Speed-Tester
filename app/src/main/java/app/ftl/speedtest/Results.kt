@@ -17,10 +17,8 @@ data class Range(val high: Float, val low: Float)
 data class Run(val time: Long, val saved: Boolean, val marks: Map<String, Mark>)
 data class Results(val ping: Map<String, Ping> = emptyMap(), val speed: Map<String, Mark> = emptyMap(), val history: List<Run> = emptyList(), val range: Map<String, Range> = emptyMap()) {
     fun add(key: String, mark: Mark): Results {
-        if (mark.speed <= 0) return copy(speed = speed + (key to mark))
-        val old = range[key]
-        val next = Range(maxOf(mark.high, old?.high ?: mark.high), minOf(mark.low, old?.low ?: mark.low))
-        return copy(speed = speed + (key to mark), range = range + (key to next))
+        if (mark.speed <= 0) return copy(speed = speed + (key to mark), range = range - key)
+        return copy(speed = speed + (key to mark), range = range + (key to Range(mark.high, mark.low)))
     }
 
     fun fresh(now: Long = System.currentTimeMillis()) = copy(ping = ping.filterValues { now - it.time < PING_TTL })
