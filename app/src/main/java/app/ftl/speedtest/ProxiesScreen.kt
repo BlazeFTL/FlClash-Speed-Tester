@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 private fun rank(n: Node) = when {
     n.delay != null && n.delay <= 0 -> 3
@@ -69,10 +70,37 @@ private fun rate(bytes: Float) = if (bytes >= 1048576f) "%.2f MB/s".format(bytes
 @Composable
 fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
     var picked by remember { mutableStateOf<Int?>(null) }
+    var past by remember { mutableStateOf(false) }
+    var cleaning by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(model.data, model.busy) {
+        while (true) {
+            now = System.currentTimeMillis()
+            model.expire()
+            delay(30_000)
+        }
+    }
+    val data = model.data
+    val latest = data.history.firstOrNull()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("Proxies")
+        TopBar("Proxies") {
+            if (!model.busy && latest != null && !latest.saved) CircleButton(Ico.save, "Save results") { model.saveRun(latest.time) }
+            Pill {
+                IconButton({ past = true }, enabled = model.nodes.isNotEmpty()) { Icon(Ico.history, "History") }
+                Box {
+                    IconButton({ cleaning = true }, enabled = !model.busy && model.nodes.isNotEmpty()) { Icon(Ico.trash, "Reset") }
+                    Menu(cleaning, { cleaning = false }) {
+                        Item("Clear ping", Ico.radar, data.ping.isNotEmpty()) { cleaning = false; model.reset(ping = true) }
+                        Item("Clear speed", Ico.bolt, data.speed.isNotEmpty()) { cleaning = false; model.reset(speed = true) }
+                        Item("Clear history", Ico.history, data.history.isNotEmpty(), true) { cleaning = false; confirm = "history" }
+                        Item("Reset all", Ico.trash, danger = true) { cleaning = false; confirm = "all results" }
+                    }
+                }
+            }
+        }
         val shown = if (model.hideTimeout) model.nodes.filter { it.delay == null || it.delay > 0 } else model.nodes
         val list = shown.sortedWith(if (model.busy) byDelay else order)
         val time = ms()
@@ -126,6 +154,14 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                         color = muted, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis
                     )
                 }
+                val ages = listOfNotNull(
+                    data.speed.values.maxOfOrNull { it.time }?.let { "Speed: ${age(it, now)}" },
+                    data.ping.values.maxOfOrNull { it.time }?.let { "Ping: ${age(it, now)}" }
+                )
+                if (!model.busy && ages.isNotEmpty()) Text(
+                    ages.joinToString("  \u00B7  "), Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall,
+                    color = muted, textAlign = TextAlign.Center
+                )
                 if (model.busy) Progress(model.progress, model.look.bar)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val shape = RoundedCornerShape(18.dp)
@@ -140,6 +176,13 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
         }
     }
 
+    if (past) HistorySheet(model, now) { past = false }
+    confirm?.let { what ->
+        ConfirmDelete(what, { confirm = null }) {
+            if (what == "history") model.reset(history = true) else model.reset(ping = true, speed = true, history = true)
+        }
+    }
+
     val index = picked
     val node = index?.let { model.nodes.getOrNull(it) }
     if (index != null && node != null) {
@@ -150,7 +193,7 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(node.name, style = MaterialTheme.typography.titleLarge)
-                Text(listOfNotNull(node.type, "${node.delay} ms", node.ip).joinToString(", "), color = muted)
+                Text(listOfNotNull(node.type, node.delay?.let { "$it ms" }, node.ip).joinToString(", "), color = muted)
                 Text(node.speed?.let { if (it < 0) "Failed" else rate(it) } ?: "Not tested", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
                 (node.error ?: node.source)?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = if (node.error != null) MaterialTheme.colorScheme.error else muted)
@@ -160,6 +203,48 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                     Text(if (model.busy) "Stop" else "Test speed")
                 }
                 Text(model.status, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistorySheet(model: SpeedModel, now: Long, close: () -> Unit) {
+    var open by remember { mutableStateOf<Long?>(null) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    ModalBottomSheet(onDismissRequest = close) {
+        Text("History", Modifier.padding(start = 24.dp, bottom = 12.dp), style = MaterialTheme.typography.titleLarge)
+        if (model.data.history.isEmpty()) Text("No speed tests yet", Modifier.padding(start = 24.dp, bottom = 32.dp), color = muted)
+        LazyColumn(
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(model.data.history, key = { it.time }) { run ->
+                val marks = run.marks.values.sortedByDescending { it.speed }
+                val best = marks.firstOrNull()?.speed?.takeIf { it > 0 }
+                Tile(Modifier.clip(Round).clickable { open = if (open == run.time) null else run.time }, MaterialTheme.colorScheme.surfaceVariant) {
+                    Column(Modifier.animateContentSize(tween(ms())).padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stamp(run.time), style = MaterialTheme.typography.titleMedium)
+                                Text("${age(run.time, now)}, ${if (run.saved) "Saved" else "Auto"}", style = MaterialTheme.typography.labelMedium, color = muted)
+                                Text(
+                                    "${marks.count { it.speed > 0 }} of ${marks.size} passed" + (best?.let { ", best ${rate(it)}" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall, color = muted
+                                )
+                            }
+                            if (!run.saved) IconButton({ model.saveRun(run.time) }, enabled = !model.busy) { Icon(Ico.save, "Save") }
+                            IconButton({ model.deleteRun(run.time) }, enabled = !model.busy) { Icon(Ico.trash, "Delete") }
+                        }
+                        if (open == run.time) marks.forEach {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 12.dp)) {
+                                Text(it.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (it.speed < 0) "Failed" else rate(it.speed), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

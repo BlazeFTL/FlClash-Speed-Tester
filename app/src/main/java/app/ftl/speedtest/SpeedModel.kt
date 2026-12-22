@@ -23,6 +23,10 @@ private val DEFAULT_URLS = listOf(
 class SpeedModel(app: Application) : AndroidViewModel(app) {
     private val core = Core(app)
     private val store = ProfileStore(app)
+    private val results = ResultStore(app)
+    private var loaded = ""
+    var data by mutableStateOf(Results())
+        private set
     private val prefs = app.getSharedPreferences("settings", 0)
     private var job: Job? = null
     val nodes = mutableStateListOf<Node>()
@@ -71,7 +75,13 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 busy = false
                 current = -1
-                nodes.indices.forEach { if (nodes[it].progress != null) nodes[it] = nodes[it].copy(progress = null) }
+                nodes.indices.forEach {
+                    val n = nodes[it]
+                    if (n.progress != null) {
+                        val mark = data.speed[n.key]
+                        nodes[it] = n.copy(speed = mark?.speed, ip = mark?.ip, source = mark?.source, error = mark?.error, progress = null)
+                    }
+                }
             }
         }
     }
@@ -141,6 +151,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(id: String) {
         store.file(id).delete()
+        results.delete(id)
         put(profiles.filter { it.id != id })
         if (id == selected) choose("")
     }
@@ -151,6 +162,8 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         nodes.clear()
         applied = null
         source = null
+        loaded = ""
+        data = Results()
         val file = store.file(selected)
         if (selected.isEmpty() || !file.exists()) {
             core.stop()
@@ -162,7 +175,49 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         source = text
         used = scripts.filter { it.on }
         base = if (used.isEmpty()) text else download(text)
-        nodes.addAll(refresh().orEmpty())
+        val list = refresh().orEmpty()
+        loaded = selected
+        data = results.read(loaded)
+        nodes.addAll(list.map(::restore))
+        status = "${nodes.size} proxies"
+    }
+
+    private fun restore(n: Node): Node {
+        val mark = data.speed[n.key]
+        return Node(n.name, n.type, n.provider, data.ping[n.key]?.delay, mark?.speed, mark?.ip, mark?.source, mark?.error)
+    }
+
+    private fun show() = nodes.indices.forEach { nodes[it] = restore(nodes[it]) }
+
+    private fun update(id: String, change: (Results) -> Results) {
+        if (profiles.none { it.id == id }) return
+        val next = change(if (id == loaded) data else results.read(id))
+        results.write(id, next)
+        if (id == loaded) data = next
+    }
+
+    fun expire() {
+        if (busy) return
+        val next = data.fresh()
+        if (next.ping.size == data.ping.size) return
+        data = next
+        results.write(loaded, next)
+        show()
+    }
+
+    fun saveRun(time: Long) {
+        update(loaded) { r -> r.copy(history = r.history.map { if (it.time == time) it.copy(saved = true) else it }) }
+        toast("Saved")
+    }
+
+    fun deleteRun(time: Long) = update(loaded) { r -> r.copy(history = r.history.filter { it.time != time }) }
+
+    fun reset(ping: Boolean = false, speed: Boolean = false, history: Boolean = false) {
+        if (busy) return
+        update(loaded) {
+            Results(if (ping) emptyMap() else it.ping, if (speed) emptyMap() else it.speed, if (history) emptyList() else it.history)
+        }
+        show()
         status = "${nodes.size} proxies"
     }
 
@@ -215,7 +270,10 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         progress = 0f
         var done = 0
         val gate = Semaphore(32)
-        nodes.indices.forEach { nodes[it] = Node(nodes[it].name, nodes[it].type, nodes[it].provider) }
+        val id = loaded
+        nodes.indices.forEach { nodes[it] = nodes[it].copy(delay = null) }
+        val pings = mutableMapOf<String, Ping>()
+        try {
         coroutineScope {
             nodes.indices.forEach { i ->
                 launch {
@@ -223,11 +281,15 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
                         nodes[i] = nodes[i].copy(progress = -1f)
                         val delay = core.ping(nodes[i])
                         nodes[i] = nodes[i].copy(delay = delay, progress = null)
+                        pings[nodes[i].key] = Ping(delay, System.currentTimeMillis())
                         progress = ++done / nodes.size.toFloat()
                         status = "Checked $done of ${nodes.size}"
                     }
                 }
             }
+        }
+        } finally {
+            if (pings.isNotEmpty()) update(id) { it.copy(ping = it.ping + pings) }
         }
         status = "${nodes.count { (it.delay ?: 0) > 0 }} of ${nodes.size} alive"
     }
@@ -236,13 +298,15 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         requireNoVpn()
         val mine = core.ip(true) ?: "unknown"
         val alive = if (only != null) listOf(only) else nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }.sortedBy { nodes[it].delay }
-        alive.forEach { nodes[it] = nodes[it].copy(speed = null, ip = null, source = null, error = null) }
+        val id = loaded
+        val started = System.currentTimeMillis()
+        val marks = mutableMapOf<String, Mark>()
         val links = urls.lines().map { it.trim() }.filter { it.startsWith("http") }
         alive.forEachIndexed { done, i ->
             current = i
             progress = done / alive.size.toFloat()
             status = if (only != null) "Testing ${nodes[i].name}" else "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
-            nodes[i] = nodes[i].copy(progress = 0f)
+            nodes[i] = nodes[i].copy(speed = null, ip = null, source = null, error = null, progress = 0f)
             refresh()
             val result = core.speed(nodes[i], links, seconds, connections) { speed, part ->
                 nodes[i] = nodes[i].copy(speed = speed, progress = part)
@@ -252,6 +316,13 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
             progress = (done + 1f) / alive.size
             val ip = if (result.rate > 0) core.ip(false) else null
             nodes[i] = nodes[i].copy(ip = ip, progress = null)
+            val key = nodes[i].key
+            val mark = Mark(nodes[i].name, result.rate, ip, result.source, result.error, System.currentTimeMillis())
+            marks[key] = mark
+            update(id) {
+                val next = it.copy(speed = it.speed + (key to mark))
+                if (only == null) next.record(Run(started, false, marks.toMap())) else next
+            }
         }
         status = "Speed test finished. Your IP: $mine"
     }
