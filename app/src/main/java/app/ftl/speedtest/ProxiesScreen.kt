@@ -64,6 +64,8 @@ private fun Action(label: String, icon: ImageVector, modifier: Modifier, enabled
     }
 }
 
+private fun range(n: Node) = n.high?.let { high -> n.low?.let { "Max ${rate(high)}  \u00B7  Min ${rate(it)}" } }
+
 private fun rate(bytes: Float) = if (bytes >= 1048576f) "%.2f MB/s".format(bytes / 1048576f) else "%.0f KB/s".format(bytes / 1024f)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,6 +142,7 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                                 }
                             }
                         }
+                        range(n)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = muted) }
                         n.progress?.let { Progress(it, model.look.bar, Modifier.padding(top = 8.dp)) }
                     }
                 }
@@ -195,6 +198,7 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                 Text(node.name, style = MaterialTheme.typography.titleLarge)
                 Text(listOfNotNull(node.type, node.delay?.let { "$it ms" }, node.ip).joinToString(", "), color = muted)
                 Text(node.speed?.let { if (it < 0) "Failed" else rate(it) } ?: "Not tested", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+                range(node)?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = muted) }
                 (node.error ?: node.source)?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = if (node.error != null) MaterialTheme.colorScheme.error else muted)
                 }

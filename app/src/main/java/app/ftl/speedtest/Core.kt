@@ -9,8 +9,8 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null, val ip: String? = null, val source: String? = null, val error: String? = null, val progress: Float? = null)
-data class Speed(val rate: Float, val source: String?, val error: String?)
+data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null, val ip: String? = null, val source: String? = null, val error: String? = null, val progress: Float? = null, val high: Float? = null, val low: Float? = null)
+data class Speed(val rate: Float, val source: String?, val error: String?, val high: Float = rate, val low: Float = rate)
 
 private const val SECOND = 1_000_000_000L
 
@@ -104,24 +104,29 @@ class Core(private val ctx: Context) {
         }.onFailure { return@withContext Speed(-1f, null, "Cannot select proxy") }
         var reason = "No links set"
         for (url in urls) {
-            val (rate, error) = measure(url, seconds, connections, onProgress)
-            if (rate > 0) return@withContext Speed(rate, runCatching { URL(url).host }.getOrNull(), null)
-            reason = "$error on all links"
+            val result = measure(url, seconds, connections, onProgress)
+            if (result.rate > 0) return@withContext result.copy(source = runCatching { URL(url).host }.getOrNull(), error = null)
+            reason = "${result.error} on all links"
         }
         Speed(-1f, null, reason)
     }
 
-    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float, Float) -> Unit): Pair<Float, String> = coroutineScope {
+    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float, Float) -> Unit): Speed = coroutineScope {
         val total = AtomicLong()
         val active = AtomicBoolean(true)
         var reason = "Timeout"
         val workers = List(connections) { launch(Dispatchers.IO) { pull(url, total, active) { reason = it } } }
         var rate = -1f
+        var high = 0f
+        var low = Float.MAX_VALUE
+        val warmup = minOf(3 * SECOND, seconds * SECOND / 4)
         try {
             val begin = System.nanoTime()
             var first = 0L
             var mark = 0L
             var markBytes = 0L
+            var last = 0L
+            var lastBytes = 0L
             while (true) {
                 delay(200)
                 val now = System.nanoTime()
@@ -133,9 +138,17 @@ class Core(private val ctx: Context) {
                 }
                 if (first == 0L) first = now
                 rate = if (mark != 0L) (bytes - markBytes) * 1e9f / (now - mark) else bytes * 1e9f / (now - begin)
-                if (mark == 0L && now - first >= SECOND) {
+                if (mark == 0L && now - first >= warmup) {
                     mark = now
                     markBytes = bytes
+                    last = now
+                    lastBytes = bytes
+                } else if (mark != 0L && now - last >= SECOND) {
+                    val sample = (bytes - lastBytes) * 1e9f / (now - last)
+                    high = maxOf(high, sample)
+                    low = minOf(low, sample)
+                    last = now
+                    lastBytes = bytes
                 }
                 onProgress(rate, ((now - first).toFloat() / (seconds * SECOND)).coerceIn(0f, 1f))
                 if (done || now - first >= seconds * SECOND) break
@@ -144,7 +157,7 @@ class Core(private val ctx: Context) {
             active.set(false)
             runCatching { api("/connections", "DELETE") }
         }
-        rate to reason
+        Speed(rate, null, reason, if (high > 0) high else rate, if (high > 0) low else rate)
     }
 
     private fun pull(url: String, total: AtomicLong, active: AtomicBoolean, fail: (String) -> Unit) {
@@ -154,7 +167,7 @@ class Core(private val ctx: Context) {
             received = false
             var con: HttpURLConnection? = null
             try {
-                val c = URL(url).openConnection(local()) as HttpURLConnection
+                val c = URL(url).openConnection(tunnel()) as HttpURLConnection
                 con = c
                 c.connectTimeout = 8000
                 c.readTimeout = 8000
@@ -189,6 +202,8 @@ class Core(private val ctx: Context) {
             c.inputStream.bufferedReader().use { r -> r.readLines().first { it.startsWith("ip=") }.drop(3) }
         }.getOrNull()
     }
+
+    private fun tunnel() = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort))
 
     private fun local() = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))
 

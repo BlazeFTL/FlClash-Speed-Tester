@@ -184,7 +184,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
 
     private fun restore(n: Node): Node {
         val mark = data.speed[n.key]
-        return Node(n.name, n.type, n.provider, data.ping[n.key]?.delay, mark?.speed, mark?.ip, mark?.source, mark?.error)
+        return Node(n.name, n.type, n.provider, data.ping[n.key]?.delay, mark?.speed, mark?.ip, mark?.source, mark?.error, high = data.range[n.key]?.high, low = data.range[n.key]?.low)
     }
 
     private fun show() = nodes.indices.forEach { nodes[it] = restore(nodes[it]) }
@@ -215,7 +215,12 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
     fun reset(ping: Boolean = false, speed: Boolean = false, history: Boolean = false) {
         if (busy) return
         update(loaded) {
-            Results(if (ping) emptyMap() else it.ping, if (speed) emptyMap() else it.speed, if (history) emptyList() else it.history)
+            it.copy(
+                ping = if (ping) emptyMap() else it.ping,
+                speed = if (speed) emptyMap() else it.speed,
+                history = if (history) emptyList() else it.history,
+                range = if (speed) emptyMap() else it.range
+            )
         }
         show()
         status = "${nodes.size} proxies"
@@ -317,12 +322,13 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
             val ip = if (result.rate > 0) core.ip(false) else null
             nodes[i] = nodes[i].copy(ip = ip, progress = null)
             val key = nodes[i].key
-            val mark = Mark(nodes[i].name, result.rate, ip, result.source, result.error, System.currentTimeMillis())
+            val mark = Mark(nodes[i].name, result.rate, ip, result.source, result.error, System.currentTimeMillis(), result.high, result.low)
             marks[key] = mark
             update(id) {
-                val next = it.copy(speed = it.speed + (key to mark))
+                val next = it.add(key, mark)
                 if (only == null) next.record(Run(started, false, marks.toMap())) else next
             }
+            nodes[i] = nodes[i].copy(high = data.range[key]?.high, low = data.range[key]?.low)
         }
         status = "Speed test finished. Your IP: $mine"
     }
