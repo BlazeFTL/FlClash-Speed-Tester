@@ -79,7 +79,8 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
                     val n = nodes[it]
                     if (n.progress != null) {
                         val mark = data.speed[n.key]
-                        nodes[it] = n.copy(speed = mark?.speed, ip = mark?.ip, source = mark?.source, error = mark?.error, progress = null)
+                        val range = data.range[n.key]
+                        nodes[it] = n.copy(speed = mark?.speed, ip = mark?.ip, source = mark?.source, error = mark?.error, progress = null, high = range?.high, low = range?.low)
                     }
                 }
             }
@@ -313,15 +314,21 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
             status = if (only != null) "Testing ${nodes[i].name}" else "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
             nodes[i] = nodes[i].copy(speed = null, ip = null, source = null, error = null, progress = 0f)
             refresh()
-            val result = core.speed(nodes[i], links, seconds, connections) { speed, part ->
-                nodes[i] = nodes[i].copy(speed = speed, progress = part)
+            val key = nodes[i].key
+            val old = data.range[key]
+            val server = { host: String? -> nodes[i] = nodes[i].copy(source = host) }
+            val result = core.speed(nodes[i], links, seconds, connections, server) { speed, part, high, low ->
+                nodes[i] = nodes[i].copy(
+                    speed = speed, progress = part,
+                    high = if (high > 0) maxOf(high, old?.high ?: high) else old?.high,
+                    low = if (high > 0) minOf(low, old?.low ?: low) else old?.low
+                )
                 progress = (done + part) / alive.size
             }
             nodes[i] = nodes[i].copy(speed = result.rate, source = result.source, error = result.error, progress = 1f)
             progress = (done + 1f) / alive.size
             val ip = if (result.rate > 0) core.ip(false) else null
             nodes[i] = nodes[i].copy(ip = ip, progress = null)
-            val key = nodes[i].key
             val mark = Mark(nodes[i].name, result.rate, ip, result.source, result.error, System.currentTimeMillis(), result.high, result.low)
             marks[key] = mark
             update(id) {

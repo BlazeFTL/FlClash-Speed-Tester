@@ -97,21 +97,23 @@ class Core(private val ctx: Context) {
         }.getOrDefault(-1)
     }
 
-    suspend fun speed(n: Node, urls: List<String>, seconds: Int, connections: Int, onProgress: (Float, Float) -> Unit): Speed = withContext(Dispatchers.IO) {
+    suspend fun speed(n: Node, urls: List<String>, seconds: Int, connections: Int, onServer: (String?) -> Unit, onProgress: (Float, Float, Float, Float) -> Unit): Speed = withContext(Dispatchers.IO) {
         runCatching {
             api("/proxies/$GROUP", "PUT", JSONObject().put("name", n.name).toString())
             api("/connections", "DELETE")
         }.onFailure { return@withContext Speed(-1f, null, "Cannot select proxy") }
         var reason = "No links set"
         for (url in urls) {
+            val host = runCatching { URL(url).host }.getOrNull()
+            onServer(host)
             val result = measure(url, seconds, connections, onProgress)
-            if (result.rate > 0) return@withContext result.copy(source = runCatching { URL(url).host }.getOrNull(), error = null)
+            if (result.rate > 0) return@withContext result.copy(source = host, error = null)
             reason = "${result.error} on all links"
         }
         Speed(-1f, null, reason)
     }
 
-    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float, Float) -> Unit): Speed = coroutineScope {
+    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float, Float, Float, Float) -> Unit): Speed = coroutineScope {
         val total = AtomicLong()
         val active = AtomicBoolean(true)
         var reason = "Timeout"
@@ -150,7 +152,7 @@ class Core(private val ctx: Context) {
                     last = now
                     lastBytes = bytes
                 }
-                onProgress(rate, ((now - first).toFloat() / (seconds * SECOND)).coerceIn(0f, 1f))
+                onProgress(rate, ((now - first).toFloat() / (seconds * SECOND)).coerceIn(0f, 1f), high, if (high > 0) low else 0f)
                 if (done || now - first >= seconds * SECOND) break
             }
         } finally {
