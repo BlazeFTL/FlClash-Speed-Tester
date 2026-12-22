@@ -13,6 +13,8 @@ data class Node(val name: String, val type: String, val provider: String, val de
 data class Speed(val rate: Float, val source: String?, val error: String?, val high: Float = rate, val low: Float = rate)
 
 private const val SECOND = 1_000_000_000L
+private const val RETRY_CONNECTIONS = 4
+private val RETRY = setOf("Timeout", "Unreachable", "HTTP 429", "HTTP 503")
 
 private const val DELAY_URL = "https://www.gstatic.com/generate_204"
 private const val GROUP = "__speedtest"
@@ -97,27 +99,41 @@ class Core(private val ctx: Context) {
         }.getOrDefault(-1)
     }
 
-    suspend fun speed(n: Node, urls: List<String>, seconds: Int, connections: Int, onServer: (String?) -> Unit, onProgress: (Float, Float, Float, Float) -> Unit): Speed = withContext(Dispatchers.IO) {
+    suspend fun speed(n: Node, urls: List<String>, seconds: Int, connections: Int, web: Web, onServer: (String?) -> Unit, onProgress: (Float, Float, Float, Float) -> Unit): Speed = withContext(Dispatchers.IO) {
         runCatching {
             api("/proxies/$GROUP", "PUT", JSONObject().put("name", n.name).toString())
             api("/connections", "DELETE")
         }.onFailure { return@withContext Speed(-1f, null, "Cannot select proxy") }
-        var reason = "No links set"
-        for (url in urls) {
-            val host = runCatching { URL(url).host }.getOrNull()
-            onServer(host)
-            val result = measure(url, seconds, connections, onProgress)
-            if (result.rate > 0) return@withContext result.copy(source = host, error = null)
-            reason = "${result.error} on all links"
+        val failed = linkedMapOf<String, String>()
+        suspend fun attempt(list: List<String>, count: Int): Speed? {
+            for (url in list) {
+                val host = runCatching { URL(url).host }.getOrNull()
+                onServer(host)
+                val result = measure(web, url, seconds, count, onProgress)
+                if (result.rate > 0) return result.copy(source = host, error = null)
+                failed[url] = result.error ?: "Unreachable"
+            }
+            return null
+        }
+        attempt(urls, connections)?.let { return@withContext it }
+        if (connections > RETRY_CONNECTIONS) {
+            val again = urls.filter { failed[it] in RETRY }.take(3)
+            attempt(again, RETRY_CONNECTIONS)?.let { return@withContext it }
+        }
+        val kinds = failed.values.groupingBy { it }.eachCount()
+        val reason = when (kinds.size) {
+            0 -> "No links set"
+            1 -> "${kinds.keys.first()} on all links"
+            else -> "All links failed: " + kinds.entries.joinToString { "${it.value} ${it.key}" }
         }
         Speed(-1f, null, reason)
     }
 
-    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float, Float, Float, Float) -> Unit): Speed = coroutineScope {
+    private suspend fun measure(web: Web, url: String, seconds: Int, connections: Int, onProgress: (Float, Float, Float, Float) -> Unit): Speed = coroutineScope {
         val total = AtomicLong()
         val active = AtomicBoolean(true)
         var reason = "Timeout"
-        val workers = List(connections) { launch(Dispatchers.IO) { pull(url, total, active) { reason = it } } }
+        val workers = List(connections) { launch(Dispatchers.IO) { pull(web, url, total, active) { reason = it } } }
         var rate = -1f
         var high = 0f
         var low = Float.MAX_VALUE
@@ -135,11 +151,11 @@ class Core(private val ctx: Context) {
                 val bytes = total.get()
                 val done = workers.all { it.isCompleted }
                 if (bytes == 0L) {
-                    if (done || now - begin > 10 * SECOND) break
+                    if (done || now - begin > 12 * SECOND) break
                     continue
                 }
                 if (first == 0L) first = now
-                rate = if (mark != 0L) (bytes - markBytes) * 1e9f / (now - mark) else bytes * 1e9f / (now - begin)
+                rate = if (mark != 0L && bytes > markBytes) (bytes - markBytes) * 1e9f / (now - mark) else bytes * 1e9f / (now - begin)
                 if (mark == 0L && now - first >= warmup) {
                     mark = now
                     markBytes = bytes
@@ -162,23 +178,22 @@ class Core(private val ctx: Context) {
         Speed(rate, null, reason, if (high > 0) high else rate, if (high > 0) low else rate)
     }
 
-    private fun pull(url: String, total: AtomicLong, active: AtomicBoolean, fail: (String) -> Unit) {
+    private fun pull(web: Web, url: String, total: AtomicLong, active: AtomicBoolean, fail: (String) -> Unit) {
         val buffer = ByteArray(65536)
         var received = true
         while (active.get() && received) {
             received = false
             var con: HttpURLConnection? = null
             try {
-                val c = URL(url).openConnection(tunnel()) as HttpURLConnection
+                val c = web.open(url, tunnel(), 10000)
                 con = c
-                c.connectTimeout = 8000
-                c.readTimeout = 8000
-                c.setRequestProperty("User-Agent", "Mozilla/5.0")
-                c.setRequestProperty("Accept-Encoding", "identity")
-                c.setRequestProperty("Connection", "close")
                 val code = c.responseCode
                 if (code !in 200..299) {
                     fail("HTTP $code")
+                    return
+                }
+                if (c.isPage) {
+                    fail("Web page, not a file")
                     return
                 }
                 val input = c.inputStream
@@ -189,7 +204,7 @@ class Core(private val ctx: Context) {
                     received = true
                 }
             } catch (e: Exception) {
-                fail(if (e is SocketTimeoutException) "Timeout" else "Unreachable")
+                fail(why(e))
             } finally {
                 con?.disconnect()
             }

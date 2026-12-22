@@ -54,6 +54,14 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         private set
     var look by mutableStateOf(readLook())
         private set
+    var agent by mutableStateOf(prefs.getString("agent", AGENTS[0].value)!!)
+        private set
+    var agents by mutableStateOf(readAgents(prefs.getString("agents", "")!!))
+        private set
+    var checks by mutableStateOf(emptyMap<String, Check>())
+        private set
+    var checking by mutableStateOf(false)
+        private set
     private var used = emptyList<Script>()
     private var source: String? = null
     private var base = ""
@@ -307,6 +315,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         val id = loaded
         val started = System.currentTimeMillis()
         val marks = mutableMapOf<String, Mark>()
+        val web = Web(agent)
         val links = link.ifBlank { urls }.lines().map { it.trim() }.filter { it.startsWith("http") }
         alive.forEachIndexed { done, i ->
             current = i
@@ -317,7 +326,7 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
             val key = nodes[i].key
             val old = data.range[key]
             val server = { host: String? -> nodes[i] = nodes[i].copy(source = host) }
-            val result = core.speed(nodes[i], links, seconds, connections, server) { speed, part, high, low ->
+            val result = core.speed(nodes[i], links, seconds, connections, web, server) { speed, part, high, low ->
                 nodes[i] = nodes[i].copy(
                     speed = speed, progress = part,
                     high = if (high > 0) maxOf(high, old?.high ?: high) else old?.high,
@@ -341,6 +350,48 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() { job?.cancel() }
+
+    fun useAgent(value: String) {
+        agent = value
+        checks = emptyMap()
+        prefs.edit().putString("agent", value).apply()
+    }
+
+    fun saveAgent(index: Int, item: Agent) {
+        val old = agents.getOrNull(index)
+        updateAgents(if (old == null) agents + item else agents.mapIndexed { i, a -> if (i == index) item else a })
+        if (old == null || old.value == agent) useAgent(item.value)
+    }
+
+    fun deleteAgent(index: Int) {
+        val old = agents.getOrNull(index) ?: return
+        updateAgents(agents.filterIndexed { i, _ -> i != index })
+        if (old.value == agent) useAgent(AGENTS[0].value)
+    }
+
+    private fun updateAgents(list: List<Agent>) {
+        agents = list
+        prefs.edit().putString("agents", writeAgents(list)).apply()
+    }
+
+    fun testLinks(links: List<String>) {
+        if (checking) return
+        checking = true
+        checks = emptyMap()
+        val web = Web(agent)
+        viewModelScope.launch {
+            try {
+                links.distinct().map { link ->
+                    launch {
+                        val result = withContext(Dispatchers.IO) { web.probe(link) }
+                        checks = checks + (link to result)
+                    }
+                }.joinAll()
+            } finally {
+                checking = false
+            }
+        }
+    }
 
     fun save(newUrls: String, newSeconds: Int, newConnections: Int, newHideTimeout: Boolean) {
         hideTimeout = newHideTimeout

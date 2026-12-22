@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -56,6 +57,8 @@ fun ToolsScreen(open: (String) -> Unit) {
                 NavRow("Scripts", Ico.script) { open("scripts") }
                 HorizontalDivider(Modifier.padding(start = 52.dp, end = 20.dp))
                 NavRow("Speed test", Ico.bolt) { open("test") }
+                HorizontalDivider(Modifier.padding(start = 52.dp, end = 20.dp))
+                NavRow("User agent", Ico.globe) { open("agent") }
             }
         }
     }
@@ -226,6 +229,7 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
         }
         Text("One direct download link per line.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Tile { Links(urls) { urls = it } }
+        LinkCheck(model, urls.text) { urls = TextFieldValue(it) }
         Value("Connections", Ico.layers, connections, 1..32) { connections = it }
         Value("Seconds per proxy", Ico.timer, seconds, 3..60) { seconds = it }
         Spacer(Modifier.height(8.dp))
@@ -239,6 +243,31 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun LinkCheck(model: SpeedModel, text: String, change: (String) -> Unit) {
+    val links = text.lines().map { it.trim() }.filter { it.startsWith("http") }.distinct()
+    FilledTonalButton({ model.testLinks(links) }, Modifier.fillMaxWidth().height(48.dp), enabled = !model.checking && links.isNotEmpty()) {
+        Text(if (model.checking) "Testing\u2026" else "Test links")
+    }
+    val tested = links.mapNotNull { url -> model.checks[url]?.let { url to it } }
+    if (tested.isEmpty()) return
+    Tile {
+        tested.forEachIndexed { i, (url, check) ->
+            if (i > 0) Line()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(url.substringAfter("://"), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(check.text, style = MaterialTheme.typography.labelMedium, color = if (check.ok) Color(0xFF2E9E5B) else MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+    val bad = tested.filter { !it.second.ok }.map { it.first }.toSet()
+    if (bad.isNotEmpty() && !model.checking) Button(
+        { change(text.lines().filter { it.trim() !in bad }.joinToString("\n")) },
+        Modifier.fillMaxWidth().height(48.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+    ) { Text("Delete ${bad.size} unreachable") }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

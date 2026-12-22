@@ -70,6 +70,7 @@ private fun App(model: SpeedModel) {
             ThemeScreen(model, home)
         }
         "test" -> TestScreen(model, home)
+        "agent" -> AgentScreen(model, home)
         "scripts" -> ScriptsScreen(model, { model.applyScripts(); page = "" }) { editing = it; page = "editor" }
         "editor" -> EditorScreen(model, editing) { page = "scripts" }
         else -> Column(Modifier.fillMaxSize()) {
