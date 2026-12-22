@@ -95,10 +95,12 @@ private fun ProfileCard(model: SpeedModel, p: Profile) {
                 }
             }
         }
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)) {
         Menu(menu, { menu = false }) {
             Item("Rename", Ico.script) { menu = false; dialog = 1 }
             if (p.url.isNotEmpty()) Item("Update", Ico.sync) { menu = false; model.sync(p.id) }
-            Item("Delete", Ico.trash) { menu = false; dialog = 2 }
+            Item("Delete", Ico.trash, danger = true) { menu = false; dialog = 2 }
+        }
         }
     }
     if (dialog == 1) InputDialog("Rename", "Name", { dialog = 0 }, p.name) { model.rename(p.id, it); dialog = 0 }

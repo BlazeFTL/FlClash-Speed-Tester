@@ -81,7 +81,7 @@ fun AppTheme(look: Look, content: @Composable () -> Unit) {
         surfaceContainerHigh = tile, surfaceContainerHighest = track
     )
     val density = LocalDensity.current
-    CompositionLocalProvider(LocalSpeed provides look.speed, LocalDensity provides Density(density.density, if (look.scale > 0f) look.scale else density.fontScale)) {
+    CompositionLocalProvider(LocalSpeed provides look.speed, LocalDensity provides Density(density.density, if (look.scale > 0f) look.scale else 1f)) {
         MaterialTheme(scheme) { Surface(Modifier.fillMaxSize(), color = base, content = content) }
     }
 }
@@ -95,6 +95,7 @@ private fun line(d: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultH
     .build()
 
 object Ico {
+    val swap = line("M4 8h15M15 4l4 4l-4 4M20 16H5M9 12l-4 4l4 4")
     val trash = line("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")
     val script = line("M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M17 4l3 3l-8 8H9v-3z")
     val chevron = line("M9 6l6 6l-6 6")
@@ -201,8 +202,11 @@ fun Menu(open: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -
     }
 
 @Composable
-fun Item(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
-    DropdownMenuItem({ Text(label) }, onClick, leadingIcon = { Icon(icon, null) }, enabled = enabled)
+fun Item(label: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) =
+    DropdownMenuItem(
+        { Text(label) }, onClick, leadingIcon = { Icon(icon, null) }, enabled = enabled,
+        colors = if (danger) MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error) else MenuDefaults.itemColors()
+    )
 
 @Composable
 fun InputDialog(title: String, label: String, close: () -> Unit, initial: String = "", confirm: (String) -> Unit) {
@@ -231,34 +235,42 @@ val BARS = listOf("MD3", "Wavy", "Snake", "Segments")
 fun Bar(value: Float, style: Int, modifier: Modifier = Modifier) {
     val speed = LocalSpeed.current
     val moving by rememberInfiniteTransition(label = "bar").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(if (speed > 0f) (1400 / speed).toInt() else 1400, easing = LinearEasing), RepeatMode.Restart), label = "phase"
+        0f, 1f, infiniteRepeatable(tween(if (speed > 0f) (1000 / speed).toInt() else 1000, easing = LinearEasing), RepeatMode.Restart), label = "phase"
     )
     val phase = if (speed > 0f) moving else 0f
     val main = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.primaryContainer
     Canvas(modifier.fillMaxWidth().height(14.dp)) {
-        val thick = 5.dp.toPx()
+        val thick = 4.dp.toPx()
+        val cap = thick / 2
         val y = size.height / 2
-        val from = if (value < 0) (phase * 1.4f - 0.4f).coerceAtLeast(0f) * size.width else 0f
-        val to = (if (value < 0) (phase * 1.4f).coerceAtMost(1f) else value.coerceIn(0f, 1f)) * size.width
+        val width = size.width - thick
+        val from = cap + if (value < 0) (phase * 1.4f - 0.4f).coerceAtLeast(0f) * width else 0f
+        val to = cap + (if (value < 0) (phase * 1.4f).coerceAtMost(1f) else value.coerceIn(0f, 1f)) * width
+        val end = size.width - cap
         fun flat(c: Color, a: Float, b: Float) {
             if (b > a) drawLine(c, Offset(a, y), Offset(b, y), thick, StrokeCap.Round)
         }
         fun wave(a: Float, b: Float, length: Float, high: Float) {
+            if (b <= a) return
             val path = Path()
-            var x = a
-            while (x <= b) {
-                val h = y + high * kotlin.math.sin((x / length - phase) * 6.2832f)
-                if (x == a) path.moveTo(x, h) else path.lineTo(x, h)
-                x += 2f
+            fun at(x: Float) = y + high * kotlin.math.sin((x / length - phase) * 6.2832f)
+            path.moveTo(a, at(a))
+            var x = a + 1f
+            while (x < b) {
+                path.lineTo(x, at(x))
+                x += 1f
             }
+            path.lineTo(b, at(b))
             drawPath(path, main, style = Stroke(thick, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        val gap = thick * 2
+        val gap = 4.dp.toPx() + thick
         when (style) {
             1 -> {
-                flat(track, to + gap, size.width)
-                wave(from, to, 28.dp.toPx(), 3.dp.toPx())
+                val flatten = value >= 0 && (value <= 0.1f || value >= 0.95f)
+                flat(track, to + gap, end)
+                flat(track, cap, from - gap)
+                wave(from, to, 40.dp.toPx(), if (flatten) 0f else 3.dp.toPx())
             }
             2 -> {
                 flat(track, 0f, size.width)
@@ -273,10 +285,9 @@ fun Bar(value: Float, style: Int, modifier: Modifier = Modifier) {
                 flat(if (a >= from && a < to) main else track, a + thick / 2, a + size.width / 20 - thick)
             }
             else -> {
-                flat(track, to + gap, size.width)
-                flat(track, 0f, from - gap)
+                flat(track, to + gap, end)
+                flat(track, cap, from - gap)
                 flat(main, from, to)
-                drawCircle(main, thick / 3, Offset(size.width - thick / 2, y))
             }
         }
     }

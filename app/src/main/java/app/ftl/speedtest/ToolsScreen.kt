@@ -1,5 +1,7 @@
 package app.ftl.speedtest
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -60,7 +62,7 @@ private fun NavRow(label: String, icon: ImageVector, onClick: () -> Unit) {
     }
 }
 
-private fun DrawScope.mock(dark: Boolean, black: Boolean, floating: Boolean, accent: Color) {
+private fun DrawScope.mock(dark: Boolean, black: Boolean, floating: Boolean, accent: Color, dots: Boolean = true) {
     val w = size.width
     val h = size.height
     fun box(c: Color, x: Float, y: Float, bw: Float, bh: Float, r: Float = 0.06f) =
@@ -72,7 +74,7 @@ private fun DrawScope.mock(dark: Boolean, black: Boolean, floating: Boolean, acc
         box(accent, 0.15f, 0.12f + i * 0.24f, if (i == 1) 0.6f else 0.3f, 0.06f)
     }
     if (floating) box(card, 0.14f, 0.82f, 0.72f, 0.13f, 0.1f) else box(card, 0f, 0.82f, 1f, 0.18f, 0f)
-    for (i in 0..2) box(if (i == 0) accent else Color.Gray, 0.27f + i * 0.2f, 0.86f, 0.07f, 0.05f)
+    if (dots) for (i in 0..2) box(if (i == 0) accent else Color.Gray, 0.27f + i * 0.2f, 0.86f, 0.07f, 0.05f)
 }
 
 @Composable
@@ -108,13 +110,13 @@ private fun Swatch(color: Color, selected: Boolean, icon: ImageVector? = null, o
 fun ThemeScreen(model: SpeedModel, back: () -> Unit) {
     val look = model.look
     var custom by remember { mutableStateOf(false) }
-    var scale by remember(look.scale) { mutableFloatStateOf(look.scale) }
+    var scale by remember(look.scale) { mutableFloatStateOf(if (look.scale > 0f) look.scale else 1f) }
     var speed by remember(look.speed) { mutableFloatStateOf(look.speed) }
     val dark = isDark(look)
     val accent = MaterialTheme.colorScheme.primary
     Page("Theme", back) {
         Tile {
-            Canvas(Modifier.padding(16.dp).size(150.dp, 250.dp).align(Alignment.CenterHorizontally)) { mock(dark, look.black, look.floating, accent) }
+            Canvas(Modifier.padding(16.dp).size(150.dp, 250.dp).align(Alignment.CenterHorizontally)) { mock(dark, look.black, look.floating, accent, false) }
         }
         Header("Theme mode", icon = Ico.sun)
         Choices(listOf("Auto", "Light", "Dark"), look.mode, { Thumb(it == 2 || it == 0 && dark) }) { model.updateLook(look.copy(mode = it)) }
@@ -149,9 +151,8 @@ fun ThemeScreen(model: SpeedModel, back: () -> Unit) {
         Choices(BARS, look.bar) { model.updateLook(look.copy(bar = it)) }
         Tile { Bar(0.6f, look.bar, Modifier.padding(20.dp)) }
         Header("Text scaling", icon = Ico.textSize)
-        Choices(listOf("Follow system", "Custom"), if (look.scale > 0f) 1 else 0) { model.updateLook(look.copy(scale = if (it == 0) 0f else 1f)) }
-        if (look.scale > 0f) Tile {
-            Column(Modifier.padding(20.dp)) {
+        Tile {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Text("${(scale * 100).roundToInt()}%")
                 Slider(scale, { scale = it }, valueRange = 0.8f..1.4f, steps = 11, onValueChangeFinished = { model.updateLook(look.copy(scale = scale)) })
             }
@@ -202,11 +203,14 @@ fun TestScreen(model: SpeedModel, back: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var link by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { model.fileScript(it) } }
+    var held by remember { mutableIntStateOf(-1) }
+    var removing by remember { mutableIntStateOf(-1) }
     BackHandler(onBack = back)
     Page("Scripts", back, actions = {
         Box {
@@ -223,7 +227,8 @@ fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
             model.scripts.forEachIndexed { i, script ->
                 if (i > 0) Line()
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                Row(Modifier.fillMaxWidth().clickable { edit(i) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { held = i }) { edit(i) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(script.name, style = MaterialTheme.typography.bodyLarge)
                         Text(if (script.url.isEmpty()) "Local" else "Remote", style = MaterialTheme.typography.bodySmall, color = muted)
@@ -233,8 +238,19 @@ fun ScriptsScreen(model: SpeedModel, back: () -> Unit, edit: (Int) -> Unit) {
                         model.updateScripts(model.scripts.mapIndexed { j, s -> if (j == i) s.copy(on = on) else s })
                     })
                 }
+                Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)) {
+                    Menu(held == i, { held = -1 }) {
+                        Item("Edit", Ico.script) { held = -1; edit(i) }
+                        Item("Delete", Ico.trash, danger = true) { held = -1; removing = i }
+                    }
+                }
+                }
             }
         }
+    }
+    model.scripts.getOrNull(removing)?.let { s ->
+        val target = removing
+        ConfirmDelete(s.name, { removing = -1 }) { model.updateScripts(model.scripts.filterIndexed { i, _ -> i != target }) }
     }
     if (link) InputDialog("Import script", "URL", { link = false }) { link = false; model.linkScript(it) }
 }

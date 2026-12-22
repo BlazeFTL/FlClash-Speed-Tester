@@ -127,7 +127,7 @@ fun ProxiesScreen(model: SpeedModel, state: LazyListState) {
                     if (model.busy) {
                         Action("Stop", Ico.stop, Modifier.weight(1f), true, true, shape, model::stop)
                     } else {
-                        Action("Check alive", Ico.radar, Modifier.weight(1f), model.nodes.isNotEmpty(), false, shape, model::check)
+                        Action("Test ping", Ico.radar, Modifier.weight(1f), model.nodes.isNotEmpty(), false, shape, model::check)
                         Action("Speed test", Ico.bolt, Modifier.weight(1f), model.nodes.any { (it.delay ?: 0) > 0 }, true, shape) { model.speedTest() }
                     }
                 }
