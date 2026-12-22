@@ -9,7 +9,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null, val ip: String? = null, val source: String? = null, val error: String? = null)
+data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null, val ip: String? = null, val source: String? = null, val error: String? = null, val progress: Float? = null)
 data class Speed(val rate: Float, val source: String?, val error: String?)
 
 private const val SECOND = 1_000_000_000L
@@ -97,7 +97,7 @@ class Core(private val ctx: Context) {
         }.getOrDefault(-1)
     }
 
-    suspend fun speed(n: Node, urls: List<String>, seconds: Int, connections: Int, onProgress: (Float) -> Unit): Speed = withContext(Dispatchers.IO) {
+    suspend fun speed(n: Node, urls: List<String>, seconds: Int, connections: Int, onProgress: (Float, Float) -> Unit): Speed = withContext(Dispatchers.IO) {
         runCatching {
             api("/proxies/$GROUP", "PUT", JSONObject().put("name", n.name).toString())
             api("/connections", "DELETE")
@@ -111,7 +111,7 @@ class Core(private val ctx: Context) {
         Speed(-1f, null, reason)
     }
 
-    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float) -> Unit): Pair<Float, String> = coroutineScope {
+    private suspend fun measure(url: String, seconds: Int, connections: Int, onProgress: (Float, Float) -> Unit): Pair<Float, String> = coroutineScope {
         val total = AtomicLong()
         val active = AtomicBoolean(true)
         var reason = "Timeout"
@@ -137,7 +137,7 @@ class Core(private val ctx: Context) {
                     mark = now
                     markBytes = bytes
                 }
-                onProgress(rate)
+                onProgress(rate, ((now - first).toFloat() / (seconds * SECOND)).coerceIn(0f, 1f))
                 if (done || now - first >= seconds * SECOND) break
             }
         } finally {
