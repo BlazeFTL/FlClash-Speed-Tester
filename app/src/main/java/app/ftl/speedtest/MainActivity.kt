@@ -1,6 +1,8 @@
 package app.ftl.speedtest
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,7 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -72,6 +74,12 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun requireNoVpn() {
+        val manager = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        if (manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
+            error("VPN is on. Turn it off so tests use your internet provider")
+    }
+
     fun pick(uri: Uri) {
         runCatching {
             getApplication<Application>().contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
@@ -87,9 +95,10 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun check() = task {
+        requireNoVpn()
         var done = 0
         val gate = Semaphore(32)
-        nodes.indices.forEach { nodes[it] = nodes[it].copy(delay = null, speed = null) }
+        nodes.indices.forEach { nodes[it] = nodes[it].copy(delay = null, speed = null, ip = null) }
         coroutineScope {
             nodes.indices.forEach { i ->
                 launch {
@@ -106,16 +115,18 @@ class SpeedModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun speedTest() = task {
+        requireNoVpn()
+        val mine = core.ip(true) ?: "unknown"
         val alive = nodes.indices.filter { (nodes[it].delay ?: 0) > 0 }
-        alive.forEach { nodes[it] = nodes[it].copy(speed = null) }
+        alive.forEach { nodes[it] = nodes[it].copy(speed = null, ip = null) }
         alive.forEachIndexed { done, i ->
             current = i
             progress = done / alive.size.toFloat()
             status = "Testing ${done + 1} of ${alive.size}: ${nodes[i].name}"
             val speed = core.speed(nodes[i], url, seconds) { nodes[i] = nodes[i].copy(speed = it) }
-            nodes[i] = nodes[i].copy(speed = speed)
+            nodes[i] = nodes[i].copy(speed = speed, ip = if (speed > 0) core.ip(false) else null)
         }
-        status = "Speed test finished"
+        status = "Speed test finished. Your IP: $mine"
     }
 
     fun stop() { job?.cancel() }
@@ -145,7 +156,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val order = compareByDescending<Node> { it.speed ?: -2f }.thenBy { n -> n.delay?.takeIf { it > 0 } ?: Int.MAX_VALUE }
+private fun rank(n: Node) = when {
+    n.delay != null && n.delay <= 0 -> 3
+    n.speed != null && n.speed > 0 -> 0
+    n.speed != null -> 2
+    else -> 1
+}
+
+private val order = compareBy<Node> { rank(it) }.thenByDescending { it.speed ?: 0f }.thenBy { it.delay ?: Int.MAX_VALUE }
+
+private fun rate(bytes: Float) = if (bytes >= 1048576f) "%.2f MB/s".format(bytes / 1048576f) else "%.0f KB/s".format(bytes / 1024f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -179,23 +199,23 @@ fun App(model: SpeedModel) {
             }
         }
     ) { pad ->
-        val list = if (model.busy) model.nodes.toList() else model.nodes.sortedWith(order)
+        val list = if (model.busy) model.nodes.sortedBy { rank(it) == 3 } else model.nodes.sortedWith(order)
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(pad),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            itemsIndexed(list) { i, n ->
-                val colors = if (i == model.current) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors()
+            items(list) { n ->
+                val colors = if (n === model.nodes.getOrNull(model.current)) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors()
                 Card(colors = colors, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                            Text(n.type, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(listOfNotNull(n.type, n.ip).joinToString(", "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             n.speed?.let {
-                                Text(if (it < 0) "Failed" else "%.1f Mbps".format(it), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                                Text(if (it < 0) "Failed" else rate(it), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                             }
                             n.delay?.let {
                                 val color = when {

@@ -7,7 +7,7 @@ import java.io.File
 import java.net.*
 import java.util.UUID
 
-data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null)
+data class Node(val name: String, val type: String, val provider: String, val delay: Int? = null, val speed: Float? = null, val ip: String? = null)
 
 private const val DELAY_URL = "https://www.gstatic.com/generate_204"
 private const val GROUP = "__speedtest"
@@ -46,6 +46,8 @@ class Core(private val ctx: Context) {
             "mode: rule",
             "log-level: warning",
             "ipv6: false",
+            "unified-delay: true",
+            "tcp-concurrent: true",
             "dns: {enable: true, default-nameserver: [8.8.8.8, 1.1.1.1], nameserver: [8.8.8.8, 1.1.1.1]}",
             providers,
             "proxy-groups:",
@@ -97,7 +99,7 @@ class Core(private val ctx: Context) {
         try {
             api("/proxies/$GROUP", "PUT", JSONObject().put("name", n.name).toString())
             api("/connections", "DELETE")
-            val con = URL(url).openConnection(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))) as HttpURLConnection
+            val con = URL(url).openConnection(local()) as HttpURLConnection
             c = con
             con.connectTimeout = 8000
             con.readTimeout = 8000
@@ -118,7 +120,7 @@ class Core(private val ctx: Context) {
                 if (now - start >= seconds * 1_000_000_000L) break
                 if (now - last > 300_000_000L) {
                     last = now
-                    onProgress(bytes * 8000f / (now - start))
+                    onProgress(bytes * 1e9f / (now - start))
                 }
             }
         } catch (e: CancellationException) {
@@ -127,8 +129,19 @@ class Core(private val ctx: Context) {
         } finally {
             c?.disconnect()
         }
-        if (bytes > 0) bytes * 8000f / (System.nanoTime() - start) else -1f
+        if (bytes > 0) bytes * 1e9f / (System.nanoTime() - start) else -1f
     }
+
+    suspend fun ip(direct: Boolean): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(if (direct) Proxy.NO_PROXY else local()) as HttpURLConnection
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.inputStream.bufferedReader().use { r -> r.readLines().first { it.startsWith("ip=") }.drop(3) }
+        }.getOrNull()
+    }
+
+    private fun local() = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))
 
     private fun api(path: String, method: String = "GET", body: String? = null): String {
         val c = URL("http://127.0.0.1:$apiPort$path").openConnection(Proxy.NO_PROXY) as HttpURLConnection
